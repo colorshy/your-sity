@@ -332,3 +332,38 @@ test("concurrent block and like conflicts fail closed without a partial notifica
     await assert.rejects(bob.post(p.id));
   }
 });
+
+test("moderated media and source posts disappear from all resident surfaces", async () => {
+  const { repo, alice, bob } = await setup();
+  const moderator = new CityService(repo, bob.actor, [bob.actor.id]);
+  await alice.reserveMedia("media", {
+    file_id: "media",
+    post_id: "draft",
+    position: 0,
+    bytes: 32,
+    mime: "image/png",
+  });
+  await assert.rejects(alice.createPost("events", "Interrupted", "draft"));
+  await assert.rejects(bob.createPost("events", "Foreign draft", "draft"));
+  await assert.rejects(bob.mediaForFile("media"));
+  await repo.update("post_media", "media", { ready: true });
+  const post = await alice.createPost("events", "Moderated source", "draft");
+  await bob.interact(post.id, "bookmark", true);
+  await bob.interact(post.id, "like", true);
+  await bob.membership("events", true);
+  await bob.repost(post.id, true);
+  assert.equal((await bob.mediaForFile("media")).owner_id, alice.actor.id);
+  assert.equal((await bob.authorPosts(alice.actor.id))[0].id, post.id);
+
+  await bob.report(post.id, "Synthetic moderation case");
+  const [report] = await moderator.reports();
+  await assert.rejects(bob.resolveReport(report.id, "hide"));
+  await moderator.resolveReport(report.id, "hide");
+  await assert.rejects(bob.post(post.id));
+  await assert.rejects(bob.mediaForFile("media"));
+  await assert.rejects(alice.mediaForFile("media"));
+  assert.deepEqual(await bob.savedPosts(), []);
+  assert.deepEqual(await bob.authorPosts(alice.actor.id), []);
+  assert.deepEqual(await bob.posts("city"), []);
+  assert.deepEqual(await alice.notifications(), []);
+});

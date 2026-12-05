@@ -9,6 +9,7 @@ import type {
   Notification,
   Connection,
 } from "./types";
+import { draftLifetimeMs } from "./media-limits";
 import { rankForYou } from "../recommendations";
 import { AccessError, owner, text, validId } from "./policy";
 export const membershipId = (user: string, community: string) =>
@@ -16,6 +17,13 @@ export const membershipId = (user: string, community: string) =>
     .update(JSON.stringify([user, community]))
     .digest("hex")
     .slice(0, 32);
+type FeedPost = Post & { reposted_by?: string };
+const newestPost = (a: FeedPost, b: FeedPost) =>
+  b.created_at.localeCompare(a.created_at) ||
+  b.id.localeCompare(a.id) ||
+  (b.reposted_by ?? "").localeCompare(a.reposted_by ?? "");
+const pageOffset = (page: number) =>
+  (Math.min(1000, Math.max(1, Math.trunc(page) || 1)) - 1) * 20;
 const id = () => randomUUID().replaceAll("-", "");
 export class CityService {
   constructor(
@@ -222,6 +230,21 @@ export class CityService {
     }
     throw new AccessError("Beta dataset limit reached");
   }
+  private async rowsByIds<K extends Table>(
+    table: K,
+    field: string,
+    ids: string[],
+  ) {
+    const unique = [...new Set(ids)];
+    const rows: Rows[K][] = [];
+    for (let offset = 0; offset < unique.length; offset += 50)
+      rows.push(
+        ...(await this.allRows(table, [
+          { field, value: unique.slice(offset, offset + 50) },
+        ])),
+      );
+    return rows;
+  }
   async connections() {
     await this.resident();
     return this.allRows("connections", [
@@ -301,7 +324,11 @@ export class CityService {
       );
     }
     if (eligible.length) {
-      const reposts = await this.allRows("post_reposts", [], true);
+      const reposts = await this.rowsByIds(
+        "post_reposts",
+        "post_id",
+        eligible.map((post) => post.id),
+      );
       const byId = new Map(eligible.map((p) => [p.id, p]));
       const entries = reposts
         .filter((r) => !hidden.has(r.user_id) && byId.has(r.post_id))
@@ -313,12 +340,10 @@ export class CityService {
         }));
       eligible =
         mode === "for-you"
-          ? [...entries, ...eligible]
-          : [...eligible, ...entries].sort((a, b) =>
-              b.created_at.localeCompare(a.created_at),
-            );
+          ? [...entries.sort(newestPost), ...eligible]
+          : [...eligible, ...entries].sort(newestPost);
     }
-    const offset = (Math.max(1, Math.min(page, 1000)) - 1) * 20;
+    const offset = pageOffset(page);
     return eligible.slice(offset, offset + 21);
   }
   async post(pid: string) {
@@ -352,27 +377,36 @@ export class CityService {
               !hidden.has(reply.author_id),
           )),
     );
-    const offset = (Math.max(1, Math.min(page, 1000)) - 1) * 20;
+    const offset = pageOffset(page);
     return visible.slice(offset, offset + 21);
   }
   async createPost(cid: string, body: string, draftId?: string) {
     if (draftId && !validId(draftId)) throw new AccessError();
-    const media = draftId
-      ? await this.repo.list(
-          "post_media",
-          [{ field: "post_id", value: draftId }],
-          { limit: 5 },
-        )
-      : [];
-    if (
-      media.length > 4 ||
-      media.some((m) => m.owner_id !== this.actor.id || !m.ready)
-    )
-      throw new AccessError();
-    body = text(body, media.length ? 0 : 1, 5000);
     return this.repo.transaction(async (repo) => {
       const svc = new CityService(repo, this.actor);
       await svc.joined(cid);
+      if (draftId) await svc.fenceParticipants([]);
+      const media = draftId
+        ? await repo.list(
+            "post_media",
+            [{ field: "post_id", value: draftId }],
+            { limit: 5 },
+          )
+        : [];
+      if (
+        media.length > 4 ||
+        media.some(
+          (m) =>
+            m.owner_id !== this.actor.id ||
+            !m.ready ||
+            Date.parse(m.created_at) <= Date.now() - draftLifetimeMs,
+        )
+      )
+        throw new AccessError();
+      body = text(body, media.length ? 0 : 1, 5000);
+      // Serialize publication with cleanup's claim on the same media rows.
+      for (const attachment of media)
+        await repo.update("post_media", attachment.id, { ready: true });
       return repo.create("posts", draftId || id(), {
         author_id: this.actor.id,
         community_id: cid,
@@ -381,13 +415,45 @@ export class CityService {
       });
     });
   }
-  async mediaForPosts(posts: Pick<Post, "id">[]) {
-    const ids = [...new Set(posts.map((p) => p.id))];
+  async reserveMedia(
+    fileId: string,
+    media: Omit<Rows["post_media"], "id" | "created_at" | "ready" | "owner_id">,
+  ) {
+    return this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor);
+      await svc.fenceParticipants([]);
+      if (
+        (await repo.get("post_media", fileId)) ||
+        (await repo.get("posts", media.post_id))
+      )
+        throw new AccessError();
+      const pending = await repo.list(
+        "post_media",
+        [{ field: "post_id", value: media.post_id }],
+        { limit: 5 },
+      );
+      if (
+        pending.length >= 4 ||
+        pending.some(
+          (m) => m.owner_id !== this.actor.id || m.position === media.position,
+        )
+      )
+        throw new AccessError();
+      await repo.create("post_media", fileId, {
+        ...media,
+        owner_id: this.actor.id,
+        ready: false,
+      });
+    });
+  }
+  async mediaForPosts(posts: Pick<Post, "id" | "author_id">[]) {
+    const owners = new Map(posts.map((p) => [p.id, p.author_id]));
+    const ids = [...owners.keys()];
     if (!ids.length) return [];
     return (
       await this.allRows("post_media", [{ field: "post_id", value: ids }])
     )
-      .filter((m) => m.ready)
+      .filter((m) => m.ready && owners.get(m.post_id) === m.owner_id)
       .sort((a, b) => a.position - b.position);
   }
   async mediaForFile(fileId: string) {
@@ -399,7 +465,8 @@ export class CityService {
     );
     if (rows.length !== 1 || !rows[0].ready) throw new AccessError();
     const post = await this.post(rows[0].post_id);
-    if (post.status !== "published") throw new AccessError();
+    if (post.status !== "published" || post.author_id !== rows[0].owner_id)
+      throw new AccessError();
     return rows[0];
   }
   async editPost(pid: string, body: string) {
@@ -690,7 +757,10 @@ export class CityService {
         { field: "post_id", value: ids },
         { field: "status", value: "published" },
       ]),
-      this.allRows("bookmarks", [{ field: "user_id", value: this.actor.id }]),
+      this.allRows("bookmarks", [
+        { field: "user_id", value: this.actor.id },
+        { field: "post_id", value: ids },
+      ]),
       this.allRows("post_reposts", [{ field: "post_id", value: ids }]),
       this.hiddenAuthors(),
     ]);
@@ -722,18 +792,23 @@ export class CityService {
     );
   }
   async ownPosts(page = 1) {
+    return this.authorPosts(this.actor.id, page);
+  }
+  async authorPosts(uid: string, page = 1) {
+    if (!validId(uid) || (await this.hiddenAuthors()).has(uid))
+      throw new AccessError();
     const communities = new Set((await this.communities()).map((c) => c.id));
     const posts = (
       await this.allRows(
         "posts",
         [
-          { field: "author_id", value: this.actor.id },
+          { field: "author_id", value: uid },
           { field: "status", value: "published" },
         ],
         true,
       )
     ).filter((p) => communities.has(p.community_id));
-    const offset = (Math.max(1, page) - 1) * 20;
+    const offset = pageOffset(page);
     return posts.slice(offset, offset + 21);
   }
   async savedPosts(page = 1) {
@@ -745,17 +820,27 @@ export class CityService {
     );
     const hidden = await this.hiddenAuthors();
     const communities = new Set((await this.communities()).map((c) => c.id));
-    const posts: Post[] = [];
-    for (const item of saved) {
-      const p = await this.repo.get("posts", item.post_id);
-      if (
-        p?.status === "published" &&
-        communities.has(p.community_id) &&
-        !hidden.has(p.author_id)
+    const byId = new Map(
+      (
+        await this.rowsByIds(
+          "posts",
+          "id",
+          saved.map((item) => item.post_id),
+        )
       )
-        posts.push(p);
-    }
-    const offset = (Math.max(1, page) - 1) * 20;
+        .filter(
+          (post) =>
+            post.status === "published" &&
+            communities.has(post.community_id) &&
+            !hidden.has(post.author_id),
+        )
+        .map((post) => [post.id, post]),
+    );
+    const posts = saved.flatMap(({ post_id }) => {
+      const post = byId.get(post_id);
+      return post ? [post] : [];
+    });
+    const offset = pageOffset(page);
     return posts.slice(offset, offset + 21);
   }
   async notifications(page = 1) {
@@ -765,24 +850,42 @@ export class CityService {
       [{ field: "recipient_id", value: this.actor.id }],
       true,
     );
-    const result: Notification[] = [];
-    for (const n of rows) {
-      if (hidden.has(n.actor_id)) continue;
-      if (n.post_id) {
-        try {
-          if ((await this.post(n.post_id)).status !== "published") continue;
-        } catch (error) {
-          if (error instanceof AccessError) continue;
-          throw error;
-        }
-      }
-      if (n.comment_id) {
-        const c = await this.repo.get("comments", n.comment_id);
-        if (!c || c.status !== "published" || c.post_id !== n.post_id) continue;
-      }
-      result.push(n);
-    }
-    const offset = (Math.max(1, page) - 1) * 20;
+    const candidates = rows.filter((n) => !hidden.has(n.actor_id));
+    const [posts, comments, communities] = await Promise.all([
+      this.rowsByIds(
+        "posts",
+        "id",
+        candidates.flatMap((n) => (n.post_id ? [n.post_id] : [])),
+      ),
+      this.rowsByIds(
+        "comments",
+        "id",
+        candidates.flatMap((n) => (n.comment_id ? [n.comment_id] : [])),
+      ),
+      this.communities(),
+    ]);
+    const cityCommunities = new Set(communities.map((c) => c.id));
+    const visiblePosts = new Set(
+      posts
+        .filter(
+          (p) =>
+            p.status === "published" &&
+            cityCommunities.has(p.community_id) &&
+            !hidden.has(p.author_id),
+        )
+        .map((p) => p.id),
+    );
+    const visibleComments = new Map(
+      comments
+        .filter((c) => c.status === "published" && !hidden.has(c.author_id))
+        .map((c) => [c.id, c.post_id]),
+    );
+    const result = candidates.filter(
+      (n) =>
+        (!n.post_id || visiblePosts.has(n.post_id)) &&
+        (!n.comment_id || visibleComments.get(n.comment_id) === n.post_id),
+    );
+    const offset = pageOffset(page);
     return result.slice(offset, offset + 21);
   }
   async readNotification(nid: string) {
@@ -800,7 +903,7 @@ export class CityService {
     if (!this.isModerator()) throw new AccessError();
     return this.repo.list("reports", [{ field: "status", value: "open" }], {
       limit: 21,
-      offset: (Math.max(1, Math.min(page, 1000)) - 1) * 20,
+      offset: pageOffset(page),
       desc: true,
     });
   }
@@ -831,9 +934,15 @@ export class CityService {
     });
   }
   async authors(posts: Pick<Post, "author_id">[]) {
-    const ids = [...new Set(posts.map(p => p.author_id))];
+    const ids = [...new Set(posts.map((p) => p.author_id))];
     if (!ids.length) return [];
-    const profiles = await this.repo.list("profiles", [{ field: "user_id", value: ids }], { limit: 100 });
-    return profiles.filter(p => ids.includes(p.user_id)).map(p => ({ id: p.user_id, display_name: p.display_name }));
+    const profiles = await this.repo.list(
+      "profiles",
+      [{ field: "user_id", value: ids }],
+      { limit: 100 },
+    );
+    return profiles
+      .filter((p) => ids.includes(p.user_id))
+      .map((p) => ({ id: p.user_id, display_name: p.display_name }));
   }
 }

@@ -48,12 +48,11 @@ export function Composer({
 }) {
   const [body, setBody] = useState("");
   const [images, setImages] = useState<Selection[]>([]);
-  const [draft, setDraft] = useState("");
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const submitted = useRef(false);
-  const uploaded = useRef(new Set<string>());
+  const draftInput = useRef<HTMLInputElement>(null);
   const t = (kk: string, ru: string) => (locale === "kk" ? kk : ru);
   function select(files: FileList | null) {
     if (!files) return;
@@ -75,7 +74,6 @@ export function Composer({
       );
       return;
     }
-    if (!draft) setDraft(crypto.randomUUID().replaceAll("-", ""));
     setImages((current) => [
       ...current,
       ...incoming.map((file) => ({
@@ -94,15 +92,15 @@ export function Composer({
     if (submitted.current || !images.length) return;
     const form = event.currentTarget;
     event.preventDefault();
+    if (uploading || !draftInput.current) return;
+    const draft = crypto.randomUUID().replaceAll("-", "");
     setUploading(true);
+    setProgress(0);
     setError("");
     try {
       let completed = 0;
       for (const [position, image] of images.entries()) {
-        if (uploaded.current.has(image.id)) {
-          completed++;
-          continue;
-        }
+        const fileId = crypto.randomUUID().replaceAll("-", "");
         for (
           let start = 0;
           start < image.file.size;
@@ -114,7 +112,7 @@ export function Composer({
             credentials: "same-origin",
             headers: {
               "x-city-draft": draft,
-              "x-city-file": image.id,
+              "x-city-file": fileId,
               "x-city-position": String(position),
               "x-city-total": String(image.file.size),
               "x-city-start": String(start),
@@ -129,9 +127,9 @@ export function Composer({
             ),
           );
         }
-        uploaded.current.add(image.id);
         completed++;
       }
+      draftInput.current.value = draft;
       submitted.current = true;
       form.requestSubmit();
     } catch {
@@ -152,7 +150,7 @@ export function Composer({
           "Поделитесь мыслью или задайте вопрос соседям.",
         )}
       </p>
-      <input type="hidden" name="draft" value={images.length ? draft : ""} />
+      <input type="hidden" name="draft" ref={draftInput} />
       <label>
         {t("Қауымдастық", "Сообщество")}
         <select

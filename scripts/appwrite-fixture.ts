@@ -81,9 +81,10 @@ for (const [id, kk, ru] of [
     slug: id,
     category: "city",
   });
+const verificationTokens = new Map<string, string>();
 function createUser(email: string, name = "Test Resident", onboarded = true) {
   const id = createHash("sha256").update(email).digest("hex").slice(0, 32);
-  const u = { $id: id, email, name, emailVerification: true };
+  const u = { $id: id, email, name, emailVerification: onboarded };
   users.set(id, u);
   if (onboarded) {
     row("profiles", id, {
@@ -291,11 +292,33 @@ createServer(async (req, res) => {
     return send(204, null);
   }
   if (path === "/account/verifications/email") {
-    if (req.method === "PUT")
-      return body.secret === "valid-test-token" ? send(200, {}) : fail(401);
-    return sessions.has(String(req.headers["x-appwrite-session"]))
-      ? send(201, {})
-      : fail(401);
+    if (req.method === "PUT") {
+      const user = users.get(String(body.userId));
+      if (
+        !user ||
+        verificationTokens.get(user.$id) !== body.secret ||
+        !body.secret
+      )
+        return fail(401);
+      verificationTokens.delete(user.$id);
+      user.emailVerification = true;
+      return send(200, {});
+    }
+    const uid = sessions.get(String(req.headers["x-appwrite-session"]));
+    if (!uid) return fail(401);
+    const callback = new URL(String(body.url));
+    if (
+      callback.origin !== "http://127.0.0.1:3100" ||
+      callback.pathname !== "/auth/confirm"
+    )
+      return fail(400);
+    verificationTokens.set(
+      uid,
+      createHash("sha256")
+        .update("fixture-email:" + uid)
+        .digest("hex"),
+    );
+    return send(201, {});
   }
   if (req.headers["x-appwrite-key"] !== "test-server-key") return fail(401);
   if (path === "/tablesdb/transactions" && req.method === "POST") {
@@ -401,6 +424,8 @@ createServer(async (req, res) => {
         String(b.$createdAt).localeCompare(a.$createdAt) ||
         b.$id.localeCompare(a.$id),
     );
+  else if (queries.some((q) => q.method === "orderAsc"))
+    result = result.sort((a, b) => a.$id.localeCompare(b.$id));
   const total = result.length,
     offset = Number(queries.find((q) => q.method === "offset")?.values[0] ?? 0),
     limit = Number(queries.find((q) => q.method === "limit")?.values[0] ?? 25);

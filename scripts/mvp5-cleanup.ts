@@ -79,38 +79,65 @@ async function main() {
     }),
   );
   if (!apply) return;
+  let deleted = 0;
   for (const rowId of candidates) {
-    const row = (await db.getRow({
-      databaseId,
-      tableId: "post_media",
-      rowId,
-    })) as unknown as { file_id: string; post_id: string; $createdAt: string };
-    let post: { status?: string } | undefined;
+    const tx = await db.createTransaction({ ttl: 60 });
+    let fileId: string;
     try {
-      post = (await db.getRow({
+      const row = (await db.getRow({
         databaseId,
-        tableId: "posts",
-        rowId: row.post_id,
-      })) as { status?: string };
+        tableId: "post_media",
+        rowId,
+        transactionId: tx.$id,
+      })) as unknown as {
+        file_id: string;
+        post_id: string;
+        $createdAt: string;
+      };
+      let post: { status?: string } | undefined;
+      try {
+        post = (await db.getRow({
+          databaseId,
+          tableId: "posts",
+          rowId: row.post_id,
+          transactionId: tx.$id,
+        })) as { status?: string };
+      } catch (error) {
+        if (!(
+          typeof error === "object" &&
+          error &&
+          "code" in error &&
+          error.code === 404
+        ))
+          throw error;
+      }
+      if (
+        !cleanupCandidate(
+          post ? (post.status ?? "") : null,
+          row.$createdAt,
+          Date.now(),
+        )
+      ) {
+        await db.updateTransaction({ transactionId: tx.$id, rollback: true });
+        continue;
+      }
+      await db.updateRow({
+        databaseId,
+        tableId: "post_media",
+        rowId,
+        data: { ready: false },
+        transactionId: tx.$id,
+      });
+      await db.updateTransaction({ transactionId: tx.$id, commit: true });
+      fileId = row.file_id;
     } catch (error) {
-      if (!(
-        typeof error === "object" &&
-        error &&
-        "code" in error &&
-        error.code === 404
-      ))
-        throw error;
+      await db
+        .updateTransaction({ transactionId: tx.$id, rollback: true })
+        .catch(() => {});
+      throw error;
     }
-    if (
-      !cleanupCandidate(
-        post ? (post.status ?? "") : null,
-        row.$createdAt,
-        Date.now(),
-      )
-    )
-      continue;
     try {
-      await storage.deleteFile({ bucketId: mediaBucket, fileId: row.file_id });
+      await storage.deleteFile({ bucketId: mediaBucket, fileId });
     } catch (error) {
       if (!(
         typeof error === "object" &&
@@ -121,10 +148,9 @@ async function main() {
         throw error;
     }
     await db.deleteRow({ databaseId, tableId: "post_media", rowId });
+    deleted++;
   }
-  console.log(
-    JSON.stringify({ status: "cleaned-isolated", deleted: candidates.length }),
-  );
+  console.log(JSON.stringify({ status: "cleaned-isolated", deleted }));
 }
 main().catch(() => {
   console.error(

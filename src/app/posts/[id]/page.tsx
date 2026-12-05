@@ -40,7 +40,9 @@ export default async function Page({
     <Shell>
       <h1>{t("Талқылау", "Обсуждение")}</h1>
       <Notice {...query} />
-      <PostList posts={[post]} authors={authors} />
+      {post.status === "published" && (
+        <PostList posts={[post]} authors={authors} />
+      )}
       <AccountConnections service={service} targetId={post.author_id} />
       {post.status !== "published" && (
         <p role="status">

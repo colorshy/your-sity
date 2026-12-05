@@ -1,3 +1,5 @@
+import { draftLifetimeMs } from "../appwrite/media-limits";
+
 export function cleanupCandidate(
   postStatus: string | null,
   createdAt: string,
@@ -7,6 +9,6 @@ export function cleanupCandidate(
   return (
     postStatus === null &&
     Number.isFinite(Date.parse(createdAt)) &&
-    Date.parse(createdAt) < now - 24 * 3600_000
+    Date.parse(createdAt) < now - draftLifetimeMs
   );
 }

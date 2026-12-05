@@ -68,10 +68,68 @@ test("private image upload and repost persist in local Appwrite fixture", async 
       { name: "extra-two.webp", mimeType: "image/webp", buffer: webp },
     );
   }
+  if (large) {
+    const headers = {
+      origin: new URL(page.url()).origin,
+      "x-city-draft": randomUUID(),
+      "x-city-file": randomUUID(),
+      "x-city-start": "0",
+      "x-city-position": "0",
+      "x-city-mime": "image/png",
+      "x-city-total": String(bytes.length),
+    };
+    const upload = (data: Buffer, updated = {}) =>
+      page.request.post("/api/media/upload", {
+        data,
+        headers: { ...headers, ...updated },
+      });
+    expect(
+      (
+        await upload(Buffer.alloc(16), { origin: "https://example.test" })
+      ).status(),
+    ).toBe(403);
+    expect(
+      (
+        await upload(Buffer.alloc(16), {
+          "x-city-total": String(5 * 1024 * 1024 + 1),
+        })
+      ).status(),
+    ).toBe(400);
+    expect((await upload(Buffer.alloc(16))).status()).toBe(400);
+    expect(
+      (
+        await upload(files[1].buffer, {
+          "x-city-mime": "image/webp",
+          "x-city-total": String(files[1].buffer.length),
+        })
+      ).status(),
+    ).toBe(415);
+
+    const firstPart = bytes.subarray(0, 4 * 1024 * 1024);
+    const pending = await upload(firstPart, {
+      "x-city-mime": "image/jpeg",
+    });
+    expect(await pending.json()).toEqual({ complete: false });
+    expect(
+      (await page.request.get("/api/media/" + headers["x-city-file"])).status(),
+    ).toBe(404);
+  }
   await page.locator('input[type="file"]').setInputFiles(files);
   await expect(page.locator(".app-upload-previews img")).toHaveCount(
     files.length,
   );
+  if (large) {
+    await page.route("**/api/media/upload", (route) =>
+      route.request().headers()["x-city-start"] === "0"
+        ? route.continue()
+        : route.abort(),
+    );
+    await page.getByRole("button", { name: "Опубликовать" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Не удалось загрузить изображение. Попробуйте снова.",
+    );
+    await page.unroute("**/api/media/upload");
+  }
   await page.getByRole("button", { name: "Опубликовать" }).click();
   await expect(page).toHaveURL(/\/posts\//);
   const postUrl = page.url();
@@ -79,7 +137,10 @@ test("private image upload and repost persist in local Appwrite fixture", async 
   const imageUrls = await page
     .locator(".app-media-grid a")
     .evaluateAll((links) => links.map((link) => link.getAttribute("href")!));
-  const imageUrl = await page.locator(".app-media-grid a").first().getAttribute("href");
+  const imageUrl = await page
+    .locator(".app-media-grid a")
+    .first()
+    .getAttribute("href");
   expect(imageUrl).toMatch(/^\/api\/media\/[a-z0-9]+$/);
   const response = await page.request.get(imageUrl!);
   expect(response.status()).toBe(200);
@@ -98,6 +159,58 @@ test("private image upload and repost persist in local Appwrite fixture", async 
     ).status(),
   ).toBe(403);
   await anonymous.close();
+  const viewer = await browser.newContext({ baseURL: page.url() });
+  try {
+    const other = await viewer.newPage();
+    await other.goto("/sign-up");
+    await other.getByRole("button", { name: "РУС", exact: true }).click();
+    await other.locator('input[name="name"]').fill("Media Viewer");
+    await other
+      .locator('input[name="email"]')
+      .fill(`viewer-${randomUUID()}@example.test`);
+    await other.locator('input[name="password"]').fill("Test-password-123!");
+    await other.getByRole("button", { name: "Зарегистрироваться" }).click();
+    await expect(other).toHaveURL(/onboarding$/);
+    await other.getByRole("button", { name: "Сохранить", exact: true }).click();
+    await expect(other).toHaveURL(/feed$/);
+    const fileId = imageUrl!.split("/").pop();
+    const direct = await viewer.request.get(
+      `http://127.0.0.1:54321/v1/storage/buckets/your-city-post-media/files/${fileId}/view`,
+    );
+    expect(direct.status()).toBe(401);
+    expect(await direct.body()).toHaveLength(0);
+    const deleteAttempt = await viewer.request.delete(
+      `http://127.0.0.1:54321/v1/storage/buckets/your-city-post-media/files/${fileId}`,
+    );
+    expect(deleteAttempt.status()).toBe(401);
+    const replacement = await viewer.request.post("/api/media/upload", {
+      headers: {
+        origin: new URL(postUrl).origin,
+        "x-city-draft": new URL(postUrl).pathname.split("/").pop()!,
+        "x-city-file": fileId!,
+        "x-city-mime": large ? "image/jpeg" : "image/png",
+        "x-city-total": String(bytes.length),
+        "x-city-start": "0",
+        "x-city-position": "0",
+      },
+      data: bytes.subarray(0, 4 * 1024 * 1024),
+    });
+    expect(replacement.status()).toBe(409);
+    const allowed = await viewer.request.get(imageUrl!);
+    expect(allowed.status()).toBe(200);
+    expect(await allowed.body()).toEqual(bytes);
+    expect(allowed.headers()["cache-control"]).toContain("no-store");
+    await other.goto(postUrl);
+    await other
+      .getByRole("button", { name: "Заблокировать", exact: true })
+      .click();
+    await expect(other).toHaveURL(/profile$/);
+    const denied = await viewer.request.get(imageUrl!);
+    expect(denied.status()).toBe(404);
+    expect(await denied.body()).toHaveLength(0);
+  } finally {
+    await viewer.close();
+  }
   await page.getByRole("button", { name: "Репост" }).click();
   await page.reload();
   await expect(
@@ -112,10 +225,6 @@ test("private image upload and repost persist in local Appwrite fixture", async 
       page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     )
     .toBe(true);
-  await page.screenshot({
-    path: `/workspace/artifacts/mvp51-${info.project.name}.png`,
-    fullPage: true,
-  });
   await page
     .locator(".app-post")
     .first()

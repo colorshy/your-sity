@@ -33,16 +33,11 @@ export async function validateImage(bytes: Uint8Array, declared: string) {
   if (!actual || actual !== declared)
     throw new AccessError("Invalid image format");
   try {
-    const meta = await sharp(bytes, {
+    await sharp(bytes, {
+      animated: true,
       limitInputPixels: 40_000_000,
-      failOn: "error",
-    }).metadata();
-    if (
-      !meta.width ||
-      !meta.height ||
-      !["jpeg", "png", "webp"].includes(meta.format)
-    )
-      throw new Error();
+      failOn: "warning",
+    }).stats();
   } catch {
     throw new AccessError("Invalid image content");
   }

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 const live = process.env.YOUR_CITY_LIVE_BETA === "1";
 async function account(
   page: Page,
@@ -93,11 +93,10 @@ test(
     const token = randomUUID().slice(0, 8);
     let postURL = "";
     try {
+      const aliceEmail = `beta-a-${info.project.name}-${token}@example.test`;
       await account(
         alice,
-        live
-          ? process.env.BETA_EMAIL_A!
-          : `beta-a-${info.project.name}-${token}@example.test`,
+        live ? process.env.BETA_EMAIL_A! : aliceEmail,
         "Beta Alice",
         live ? process.env.BETA_PASSWORD_A! : "Test-password-123!",
       );
@@ -109,6 +108,45 @@ test(
         "Beta Bob",
         live ? process.env.BETA_PASSWORD_B! : "Test-password-123!",
       );
+      if (!live) {
+        await alice.goto("/profile");
+        await expect(
+          alice.getByText("Подтвердите email", { exact: true }),
+        ).toBeVisible();
+        await alice
+          .getByRole("button", { name: "Отправить письмо подтверждения" })
+          .click();
+        await expect(
+          alice.getByText("Письмо подтверждения запрошено. Проверьте почту."),
+        ).toBeVisible();
+        const userId = createHash("sha256")
+          .update(aliceEmail)
+          .digest("hex")
+          .slice(0, 32);
+        const secret = createHash("sha256")
+          .update("fixture-email:" + userId)
+          .digest("hex");
+        const callback = `/auth/confirm?userId=${userId}&secret=${secret}&next=https://example.test`;
+        const confirmation = await alice.request.get(callback, {
+          maxRedirects: 0,
+        });
+        expect(confirmation.headers()["location"]).toBe(
+          baseURL + "/profile?message=verified",
+        );
+        expect(confirmation.headers()["referrer-policy"]).toBe("no-referrer");
+        const replay = await alice.request.get(callback, { maxRedirects: 0 });
+        expect(replay.headers()["location"]).toBe(
+          baseURL + "/sign-in?error=verification",
+        );
+        await alice.goto("/profile");
+        await expect(
+          alice.getByText("Подтвердите email", { exact: true }),
+        ).toHaveCount(0);
+        await bob.goto("/profile");
+        await expect(
+          bob.getByText("Подтвердите email", { exact: true }),
+        ).toBeVisible();
+      }
       await alice.goto("/create");
       await alice.locator('select[name="community"]').selectOption("events");
       await alice
@@ -125,6 +163,18 @@ test(
         .getAttribute("href"))!
         .split("/")
         .pop();
+      if (!live) {
+        for (const path of [
+          "/feed?mode=city",
+          "/communities/events",
+          "/people/" + authorId,
+        ]) {
+          await bob.goto(path);
+          await expect(
+            bob.locator(".post").filter({ hasText: token }),
+          ).toContainText("Beta Alice");
+        }
+      }
       await bob.goto(postURL);
       await expect(
         bob.getByRole("button", {
@@ -293,6 +343,18 @@ test(
       await expect(bob).toHaveURL(/\/sign-in$/);
       await bob.goto("/notifications");
       await expect(bob).toHaveURL(/\/sign-in$/);
+      if (!live) {
+        await b.addCookies([
+          {
+            name: "your-city-session",
+            value: "expired-fixture-session",
+            url: baseURL!,
+            httpOnly: true,
+          },
+        ]);
+        await bob.goto("/notifications");
+        await expect(bob).toHaveURL(/sign-in$/);
+      }
       await alice.goto("/profile");
       await expect(alice).toHaveURL(/\/profile$/);
     } finally {

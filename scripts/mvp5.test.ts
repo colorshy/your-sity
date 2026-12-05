@@ -80,6 +80,14 @@ test("upload limits and actual decoding reject oversized or mislabeled content",
     ),
   );
   await assert.rejects(validateImage(new Uint8Array(20), "image/png"));
+  const jpeg = await sharp({
+    create: { width: 128, height: 128, channels: 3, background: "green" },
+  })
+    .jpeg()
+    .toBuffer();
+  const truncated = jpeg.subarray(0, -10);
+  assert.equal((await sharp(truncated).metadata()).width, 128);
+  await assert.rejects(validateImage(truncated, "image/jpeg"));
   for (const [format, mime] of [
     ["jpeg", "image/jpeg"],
     ["png", "image/png"],

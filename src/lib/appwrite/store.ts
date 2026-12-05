@@ -68,7 +68,9 @@ export class AppwriteRepository implements Repository {
   ): Promise<Rows[K][]> {
     const queries = filters.map((f) =>
       Query.equal(
-        this.schemas[table].keys[f.field] ?? f.field,
+        f.field === "id"
+          ? "$id"
+          : (this.schemas[table].keys[f.field] ?? f.field),
         Array.isArray(f.value) ? f.value : [f.value],
       ),
     );
@@ -78,6 +80,7 @@ export class AppwriteRepository implements Repository {
     );
     if (page.desc)
       queries.push(Query.orderDesc("$createdAt"), Query.orderDesc("$id"));
+    else queries.push(Query.orderAsc("$id"));
     const result = await providerCall(() =>
       this.db.listRows({
         databaseId: this.databaseId,
