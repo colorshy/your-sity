@@ -37,6 +37,14 @@ export async function AuthPage({
                   "Вернитесь к обсуждениям вашего города.",
                 )}
           </p>
+          {!signup && params.message === "password-reset" && (
+            <p role="status">
+              {t(
+                "Құпиясөз жаңартылды. Жаңа құпиясөзбен кіріңіз.",
+                "Пароль изменён. Войдите с новым паролем.",
+              )}
+            </p>
+          )}
           <Notice
             {...params}
             error={configured ? params.error : "unavailable"}
@@ -87,6 +95,13 @@ export async function AuthPage({
             <p className="field-hint" id="password-hint">
               {t("Құпиясөз: 8–128 таңба.", "Пароль: от 8 до 128 символов.")}
             </p>
+            {!signup && (
+              <div className={styles.authLinks}>
+                <Link href="/forgot-password">
+                  {t("Құпиясөзді ұмыттыңыз ба?", "Забыли пароль?")}
+                </Link>
+              </div>
+            )}
             <Submit
               disabled={!configured}
               pendingLabel={

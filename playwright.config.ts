@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { isolatedProjectId } from "./src/lib/appwrite/config";
 export default defineConfig({
   testDir: "./tests",
   fullyParallel: true,
@@ -30,7 +31,8 @@ export default defineConfig({
       command: "npm run dev -- --port 3100",
       env: {
         APPWRITE_ENDPOINT: "http://127.0.0.1:54321/v1",
-        APPWRITE_PROJECT_ID: "your-city",
+        APPWRITE_PROJECT_ID: isolatedProjectId,
+        APPWRITE_TARGET: "isolated",
         APPWRITE_DATABASE_ID: "your_city_db",
         APPWRITE_API_KEY: "test-server-key",
         APPWRITE_MODERATOR_IDS: "",

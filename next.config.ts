@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
   poweredByHeader: false,
+  logging: { incomingRequests: { ignore: [/^\/auth\/recovery(?:[/?]|$)/] } },
   async headers() {
     return [
       {
@@ -23,6 +24,10 @@ const config: NextConfig = {
       },
       {
         source: "/auth/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+      {
+        source: "/reset-password",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
     ];

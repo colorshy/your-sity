@@ -20,6 +20,8 @@ export const config = {
     "/posts/:path*",
     "/sign-in",
     "/sign-up",
+    "/forgot-password",
+    "/reset-password",
     "/auth/:path*",
   ],
 };

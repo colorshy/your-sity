@@ -8,6 +8,8 @@ import {
   uniqueFields,
   type TableMetadata,
 } from "../src/lib/appwrite/schema";
+import { isolatedProjectId } from "../src/lib/appwrite/config";
+import { definitions } from "../src/lib/migrations/isolated-bootstrap";
 import { membershipId } from "../src/lib/appwrite/service";
 type Raw = Record<string, unknown> & {
   $id: string;
@@ -34,6 +36,11 @@ const mediaFiles = new Map<string, Buffer>();
 const users = new Map<
   string,
   { $id: string; name: string; email: string; emailVerification: boolean }
+>();
+const updatedPasswords = new Map<string, string>();
+const recoveryMail = new Map<
+  string,
+  { callback: string; secret: string; expires: number }
 >();
 const sessions = new Map<string, string>();
 const transactions = new Map<string, Map<string, Raw>>();
@@ -101,7 +108,8 @@ function createUser(email: string, name = "Test Resident", onboarded = true) {
   }
   return u;
 }
-function metadata(table: string): TableMetadata {
+function metadata(table: (typeof tables)[number]): TableMetadata {
+  const definition = definitions[table];
   return {
     $id: table,
     enabled: true,
@@ -110,48 +118,22 @@ function metadata(table: string): TableMetadata {
       ? ['read("any")']
       : [],
     columns: [
-      ...Object.keys(fields[table as keyof typeof fields]).map((key) => ({
-        key,
-        type: ["onboarded", "is_read", "ready"].includes(key)
-          ? "boolean"
-          : ["position", "bytes"].includes(key)
-            ? "integer"
-            : "string",
+      ...definition.columns.map((column) => ({
+        ...column,
         status: "available",
-        required:
-          !(table === "profiles" && key === "social_version") &&
-          !(table === "comments" && key === "parent_id") &&
-          !(table === "reports" && key === "comment_id") &&
-          !(
-            table === "notifications" && ["post_id", "comment_id"].includes(key)
-          ),
-        size: 10000,
+        array: false,
+        default: null,
       })),
-      ...(legacyColumns.get(table) ?? []),
+      ...(legacyColumns.get(table) ?? []).filter(
+        (column) => !definition.columns.some(({ key }) => key === column.key),
+      ),
     ],
-    indexes: [
-      ...(uniqueFields[table as keyof typeof fields]
-        ? [
-            {
-              key: "unique_pair",
-              type: "unique",
-              columns: uniqueFields[table as keyof typeof fields]!,
-              status: "available",
-            },
-          ]
-        : []),
-      ...(table === "post_reposts"
-        ? [["user_id"], ["post_id"]]
-        : table === "post_media"
-          ? [["post_id"], ["post_id", "position"]]
-          : []
-      ).map((columns, i) => ({
-        key: `required_${i}`,
-        type: "key",
-        columns,
-        status: "available",
-      })),
-    ],
+    indexes: definition.indexes.map(({ key, type, attributes }) => ({
+      key,
+      type,
+      columns: attributes,
+      status: "available",
+    })),
   };
 }
 createServer(async (req, res) => {
@@ -263,6 +245,48 @@ createServer(async (req, res) => {
     });
   if (url.pathname === "/health") return send(200, { fixture: true });
   const path = url.pathname.replace(/^\/v1/, "");
+  if (path === "/account/recovery") {
+    if (
+      req.headers["x-appwrite-project"] !== isolatedProjectId ||
+      req.headers["x-appwrite-key"] ||
+      req.headers["x-appwrite-session"]
+    )
+      return fail(403);
+    if (req.method === "POST") {
+      if (body.url !== "http://127.0.0.1:3100/auth/recovery") return fail(400);
+      const user = [...users.values()].find((u) => u.email === body.email);
+      if (!user) return fail(404);
+      const secret = randomUUID();
+      const callback = new URL(body.url);
+      callback.search = new URLSearchParams({
+        userId: user.$id,
+        secret,
+      }).toString();
+      recoveryMail.set(user.$id, {
+        callback: callback.href,
+        secret,
+        expires:
+          Date.now() + (user.email.startsWith("expired-") ? -1000 : 3600000),
+      });
+      return send(201, {});
+    }
+    const userId = String(body.userId);
+    const token = recoveryMail.get(userId);
+    if (!token || token.secret !== body.secret || token.expires <= Date.now())
+      return fail(401);
+    if (body.password === "Provider-rate-limit") return fail(429);
+    if (body.password === "password") return fail(400);
+    updatedPasswords.set(userId, String(body.password));
+    recoveryMail.delete(userId);
+    return send(200, {});
+  }
+  if (url.pathname === "/fixture/recovery-mail") {
+    const user = [...users.values()].find(
+      (u) => u.email === url.searchParams.get("email"),
+    );
+    const token = user && recoveryMail.get(user.$id);
+    return token ? send(200, { callback: token.callback }) : fail(404);
+  }
   if (path === "/account" && req.method === "POST") {
     if ([...users.values()].some((u) => u.email === body.email))
       return fail(409);
@@ -270,8 +294,9 @@ createServer(async (req, res) => {
     return send(201, u);
   }
   if (path === "/account/sessions/email") {
-    if (body.password !== "Test-password-123!") return fail(401);
     let u = [...users.values()].find((u) => u.email === body.email);
+    const password = (u && updatedPasswords.get(u.$id)) ?? "Test-password-123!";
+    if (body.password !== password) return fail(401);
     u ??= createUser(String(body.email));
     const secret = randomUUID();
     sessions.set(secret, u.$id);
@@ -327,6 +352,8 @@ createServer(async (req, res) => {
     transactionVersions.set(id, revision);
     return send(201, { $id: id });
   }
+  if (path === "/tablesdb/" + database && req.method === "GET")
+    return send(200, { $id: database, enabled: true });
   const tx = path.match(/^\/tablesdb\/transactions\/([^/]+)$/);
   if (tx) {
     const state = transactions.get(tx[1]);
@@ -356,7 +383,8 @@ createServer(async (req, res) => {
     return fail(404);
   const table = match[2],
     id = match[3];
-  if (!path.includes("/rows")) return send(200, metadata(table));
+  if (!path.includes("/rows"))
+    return send(200, metadata(table as (typeof tables)[number]));
   const transactionId = String(
     body.transactionId ?? url.searchParams.get("transactionId") ?? "",
   );

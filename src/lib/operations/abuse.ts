@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { enforceLimit, type AbuseKind } from "./abuse-policy";
 import { trustedDeploymentHost } from "./config";
+import { recoveryCookie } from "@/lib/recovery";
 import { operationLog } from "./log";
 export async function checkAbuse(kind: AbuseKind) {
   const production = process.env.NODE_ENV === "production";
@@ -18,6 +19,18 @@ export async function checkAbuse(kind: AbuseKind) {
       // The SDK forwards request headers. Never derive the destination host from an incoming Host header.
       const host = trustedDeploymentHost(process.env);
       requestHeaders.set("host", host);
+      const cookie = requestHeaders.get("cookie");
+      if (cookie) {
+        requestHeaders.set(
+          "cookie",
+          cookie
+            .split(";")
+            .filter(
+              (part) => !part.trimStart().startsWith(recoveryCookie.name + "="),
+            )
+            .join(";"),
+        );
+      }
       return checkRateLimit(id, { headers: requestHeaders, timeout: 2000 });
     },
   );

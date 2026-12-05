@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { isolatedProjectId, previewBranch } from "../src/lib/appwrite/config";
+import { recoveryOrigin } from "../src/lib/recovery";
 import { enforceLimit } from "../src/lib/operations/abuse-policy";
 import {
   canonicalOrigin,
@@ -84,6 +86,29 @@ test("canonical origin rejects credential URLs, path/query redirects and local p
     canonicalOrigin("http://localhost:3000", false),
     "http://localhost:3000",
   );
+});
+test("password recovery requires the isolated lab and trusted Vercel Preview hostname", () => {
+  const env = {
+    NODE_ENV: "production",
+    APPWRITE_TARGET: "isolated",
+    APPWRITE_PROJECT_ID: isolatedProjectId,
+    APPWRITE_API_KEY: "test-server-key",
+    VERCEL: "1",
+    VERCEL_ENV: "preview",
+    VERCEL_GIT_COMMIT_REF: previewBranch,
+    VERCEL_URL: "verified-preview.vercel.app",
+    NEXT_PUBLIC_SITE_URL: "https://different.example",
+  };
+  assert.equal(recoveryOrigin(env), "https://verified-preview.vercel.app");
+  for (const override of [
+    { APPWRITE_PROJECT_ID: "your-city", APPWRITE_TARGET: undefined },
+    { APPWRITE_API_KEY: undefined },
+    { VERCEL_ENV: "production" },
+    { VERCEL_GIT_COMMIT_REF: "main" },
+    { VERCEL_URL: undefined },
+    { VERCEL_URL: "verified-preview.vercel.app/example" },
+  ])
+    assert.throws(() => recoveryOrigin({ ...env, ...override }));
 });
 test("deployment readiness identifies absent requirements without exposing values", () => {
   assert.deepEqual(deploymentIssues({ NODE_ENV: "production" }), [
