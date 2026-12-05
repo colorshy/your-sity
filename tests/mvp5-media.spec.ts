@@ -125,7 +125,7 @@ test("private image upload and repost persist in local Appwrite fixture", async 
         : route.abort(),
     );
     await page.getByRole("button", { name: "Опубликовать" }).click();
-    await expect(page.getByRole("alert")).toHaveText(
+    await expect(page.locator(".post-composer").getByRole("alert")).toHaveText(
       "Не удалось загрузить изображение. Попробуйте снова.",
     );
     await page.unroute("**/api/media/upload");
