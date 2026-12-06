@@ -9,7 +9,13 @@ import {
   inspectSchema,
   type TableMetadata,
 } from "../src/lib/appwrite/schema";
-import type { Rows, Table, Base } from "../src/lib/appwrite/types";
+import type {
+  Rows,
+  Table,
+  Base,
+  Filter,
+  Page,
+} from "../src/lib/appwrite/types";
 
 test("shared likes and private bookmarks persist across independently constructed services", async () => {
   const { repo, alice, bob } = await setup();
@@ -87,10 +93,24 @@ test("reposts are idempotent, attributed and hidden with their source", async ()
       (p) => p.id === post.id && "reposted_by" in p && p.reposted_by === "bob",
     ),
   );
+  const [entry] = await alice.authorPosts("bob");
+  assert.equal(entry.author_id, "alice");
+  assert.equal(entry.reposted_by, "bob");
+  assert.equal(entry.created_at, post.created_at);
+  assert.ok(entry.reposted_at);
+  assert.deepEqual(
+    (await alice.notifications()).map((n) => n.kind),
+    ["repost"],
+  );
+  assert.deepEqual(await bob.notifications(), []);
   await bob.repost(post.id, false);
   assert.equal((await repo.list("post_reposts")).length, 0);
+  assert.deepEqual(await alice.authorPosts("bob"), []);
   await bob.repost(post.id, true);
+  assert.equal((await alice.notifications()).length, 1);
   await alice.deletePost(post.id);
+  assert.deepEqual(await alice.authorPosts("bob"), []);
+  assert.deepEqual(await alice.notifications(), []);
   assert.equal(
     (await alice.posts("city")).some((p) => p.id === post.id),
     false,
@@ -119,6 +139,14 @@ test("follow state and notifications are idempotent and recipient-owned", async 
   const { alice, bob, repo } = await setup();
   await bob.connection("alice", "follow", true);
   await bob.connection("alice", "follow", true);
+  assert.deepEqual(await bob.relationshipCounts("bob"), {
+    following: 1,
+    followers: 0,
+  });
+  assert.deepEqual(await alice.relationshipCounts("alice"), {
+    following: 0,
+    followers: 1,
+  });
   const events = await alice.notifications();
   assert.equal(events.length, 1);
   assert.equal(events[0].kind, "follow");
@@ -128,6 +156,10 @@ test("follow state and notifications are idempotent and recipient-owned", async 
   assert.equal((await bob.connections()).length, 1);
   await bob.connection("alice", "follow", false);
   assert.equal((await bob.connections()).length, 0);
+  assert.deepEqual(await alice.relationshipCounts("alice"), {
+    following: 0,
+    followers: 0,
+  });
   assert.equal((await repo.list("notifications"))[0].recipient_id, "alice");
   await assert.rejects(bob.connection("bob", "follow", true));
   await assert.rejects(bob.connection("../alice", "block", true));
@@ -366,4 +398,110 @@ test("moderated media and source posts disappear from all resident surfaces", as
   assert.deepEqual(await bob.authorPosts(alice.actor.id), []);
   assert.deepEqual(await bob.posts("city"), []);
   assert.deepEqual(await alice.notifications(), []);
+});
+
+test("notification targets resolve to the comment's visible page and disappear when hidden", async () => {
+  const { alice, bob, repo } = await setup();
+  await bob.membership("events", true);
+  const post = await alice.createPost("events", "Long thread");
+  const comment = await bob.createComment(post.id, "Earlier comment");
+  for (let n = 0; n < 21; n++)
+    await repo.create("comments", "later-" + n, {
+      author_id: "alice",
+      post_id: post.id,
+      parent_id: null,
+      status: "published",
+      body: "Later comment",
+    });
+  const [notification] = await alice.notifications();
+  assert.equal(notification.comment_id, comment.id);
+  const thread = await alice.commentThread(
+    post.id,
+    1,
+    notification.comment_id!,
+  );
+  assert.equal(thread.page, 2);
+  assert.equal(thread.missing, false);
+  assert.ok(thread.comments.slice(0, 20).some((c) => c.id === comment.id));
+  await alice.connection("bob", "mute", true);
+  assert.deepEqual(await alice.notifications(), []);
+  assert.equal(
+    (await alice.commentThread(post.id, 1, comment.id)).missing,
+    true,
+  );
+});
+
+test("notification pagination skips suppressed events before filling a page", async () => {
+  const { alice, repo } = await setup();
+  for (let n = 0; n < 24; n++)
+    await repo.create("notifications", "visible-" + n, {
+      recipient_id: "alice",
+      actor_id: "bob",
+      kind: "follow",
+      is_read: false,
+    });
+  for (let n = 0; n < 52; n++)
+    await repo.create("notifications", "self-" + n, {
+      recipient_id: "alice",
+      actor_id: "alice",
+      kind: "like",
+      is_read: false,
+    });
+  const first = await alice.notifications(1);
+  const second = await alice.notifications(2);
+  assert.equal(first.length, 21);
+  assert.equal(second.length, 4);
+  assert.equal(first[20].id, second[0].id);
+  assert.ok([...first, ...second].every((event) => event.actor_id === "bob"));
+});
+
+test("community filtering is server scoped and city ordering uses repost time", async () => {
+  const { alice, bob, repo } = await setup();
+  await bob.membership("events", true);
+  await repo.create("communities", "district", {
+    city_id: "shymkent",
+    name_ru: "Район",
+    name_kk: "Аудан",
+    description_ru: "",
+    description_kk: "",
+  });
+  await alice.membership("district", true);
+  const original = await alice.createPost("events", "Older source");
+  await alice.createPost("district", "Other community");
+  await bob.repost(original.id, true);
+  const originalRow = (await repo.get("posts", original.id))!;
+  originalRow.created_at = "2025-01-01T00:00:00.000Z";
+  const entries = await alice.posts("city", 1, "events");
+  assert.deepEqual(
+    entries.map((entry) => entry.reposted_by),
+    ["bob", undefined],
+  );
+  assert.equal(entries[0].created_at, originalRow.created_at);
+  assert.ok(entries[0].reposted_at! > entries[0].created_at);
+  assert.deepEqual(await bob.posts("mine", 1, "district"), []);
+  await assert.rejects(bob.posts("city", 1, "foreign"));
+});
+
+test("For You stops reading originals once the visible ranking window is full", async () => {
+  class CountingMemory extends Memory {
+    postReads = 0;
+    override async list<K extends Table>(
+      table: K,
+      filters: Filter[] = [],
+      page: Page = {},
+    ) {
+      if (table === "posts") this.postReads += 1;
+      return super.list(table, filters, page);
+    }
+  }
+  const { repo, alice } = await setup(new CountingMemory());
+  for (let n = 0; n < 450; n++)
+    await repo.create("posts", "candidate-" + n, {
+      author_id: "alice",
+      community_id: "events",
+      body: "Feed candidate",
+      status: "published",
+    });
+  assert.equal((await alice.posts("for-you")).length, 21);
+  assert.equal((repo as CountingMemory).postReads, 2);
 });

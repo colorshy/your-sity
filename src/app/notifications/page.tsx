@@ -16,13 +16,35 @@ export default async function Page({
   const { t } = await translator();
   const params = await searchParams,
     page = pageNumber(params.page);
-  const notifications = await service.notifications(page);
-  const authors = await service.authors(
-    notifications.map((n) => ({ author_id: n.actor_id })),
+  const title = t("Хабарламалар", "Уведомления");
+  let notifications, authors;
+  try {
+    notifications = await service.notifications(page);
+    authors = await service.authors(
+      notifications.map((n) => ({ author_id: n.actor_id })),
+    );
+  } catch {
+    return (
+      <Shell>
+        <h1>{title}</h1>
+        <p role="alert">
+          {t(
+            "Хабарламаларды жүктеу мүмкін болмады.",
+            "Не удалось загрузить уведомления.",
+          )}
+        </p>
+        <a className="primary" href={"/notifications?page=" + page}>
+          {t("Қайталау", "Повторить")}
+        </a>
+      </Shell>
+    );
+  }
+  const names = new Map(
+    authors.map((author) => [author.id, author.display_name]),
   );
   return (
     <Shell>
-      <h1>{t("Хабарламалар", "Уведомления")}</h1>
+      <h1>{title}</h1>
       <Notice {...params} />
       <p>
         {t(
@@ -34,8 +56,7 @@ export default async function Page({
         notifications.slice(0, 20).map((n) => (
           <article className="post" key={n.id} data-notification-id={n.id}>
             <Link href={"/people/" + n.actor_id}>
-              {authors.find((a) => a.id === n.actor_id)?.display_name ??
-                t("Тұрғын", "Житель")}
+              {names.get(n.actor_id) ?? t("Тұрғын", "Житель")}
             </Link>
             <p>
               {n.kind === "like"
@@ -44,14 +65,21 @@ export default async function Page({
                   ? t("Сізге жазылды", "Подписался на вас")
                   : n.kind === "reply"
                     ? t("Пікіріңізге жауап берді", "Ответил на ваш комментарий")
-                    : t("Пікір қалдырды", "Оставил комментарий")}
+                    : n.kind === "repost"
+                      ? t(
+                          "Жазбаңызды қайта жариялады",
+                          "Поделился вашей публикацией",
+                        )
+                      : t("Пікір қалдырды", "Оставил комментарий")}
             </p>
             {n.post_id && (
               <Link
                 href={
                   "/posts/" +
                   n.post_id +
-                  (n.comment_id ? "#comment-" + n.comment_id : "")
+                  (n.comment_id
+                    ? "?comment=" + n.comment_id + "#comment-" + n.comment_id
+                    : "")
                 }
               >
                 {t("Талқылау", "Обсуждение")}
@@ -60,7 +88,7 @@ export default async function Page({
             {!n.is_read ? (
               <form action={readNotification}>
                 <input type="hidden" name="notification" value={n.id} />
-                <Submit>
+                <Submit pendingLabel={t("Белгіленіп жатыр…", "Отмечаем…")}>
                   {t("Оқылды деп белгілеу", "Отметить прочитанным")}
                 </Submit>
               </form>

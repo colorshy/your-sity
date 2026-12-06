@@ -3467,6 +3467,7 @@ body > .topbar :focus-visible {
 }
 .app-post-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -3702,4 +3703,54 @@ body > .topbar :focus-visible {
   .app-post-actions > button:last-child span {
     display: none;
   }
+}
+
+.profile-identity,
+.profile-counts,
+.feed-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+}
+
+.profile-identity h1 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-counts dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.feed-filter {
+  align-items: end;
+  margin-block: 0.75rem;
+}
+
+.feed-filter label {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.feed-filter select,
+.feed-filter button,
+.app-post-actions a,
+.app-post-actions button,
+.beta-actions button {
+  min-height: 44px;
+}
+
+.app-post-actions a,
+.app-post-actions button {
+  min-width: 44px;
+}
+
+.beta-comment:target {
+  outline: 2px solid currentColor;
+  scroll-margin-top: 5rem;
 }

@@ -63,7 +63,7 @@ export async function AccountConnections({
             <input type="hidden" name="target" value={targetId} />
             <input type="hidden" name="kind" value={kind} />
             <input type="hidden" name="enabled" value={String(!active)} />
-            <Submit>
+            <Submit pendingLabel={t("Сақталып жатыр…", "Сохраняем…")}>
               {kind === "follow"
                 ? active
                   ? t("Жазылудан бас тарту", "Отписаться")

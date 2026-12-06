@@ -17,10 +17,7 @@ export default async function Page({
   return (
     <Shell>
       <h1>{t("Сақталғандар", "Закладки")}</h1>
-      <PostList
-        posts={posts.slice(0, 20)}
-        authors={await service.authors(posts.slice(0, 20))}
-      />
+      <PostList posts={posts.slice(0, 20)} service={service} />
       <Pagination page={page} more={posts.length > 20} path="/saved?page=" />
     </Shell>
   );

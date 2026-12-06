@@ -3,7 +3,7 @@ import Image from "next/image";
 import { translator } from "@/lib/locale";
 import { membership } from "@/app/actions";
 import { Submit } from "./submit";
-import { requireService } from "@/lib/auth";
+import type { CityService } from "@/lib/appwrite/service";
 import { postInteraction } from "@/app/actions";
 import { MessageCircle, Repeat2, Heart, Bookmark } from "lucide-react";
 import { SharePost } from "./share-post";
@@ -74,10 +74,10 @@ function relativePostTime(date: Date, locale: string) {
 }
 export async function PostList({
   posts,
-  authors,
+  service,
 }: {
   posts: Post[];
-  authors: { id: string; display_name: string }[];
+  service: CityService;
 }) {
   const { locale, t } = await translator();
   if (!posts.length)
@@ -86,20 +86,17 @@ export async function PostList({
         {t("Әзірге жазбалар жоқ.", "Пока нет публикаций.")}
       </p>
     );
-  const { service } = await requireService();
-  const [counts, communities, media] = await Promise.all([
+  const [counts, communities, media, authors] = await Promise.all([
     service.postInteractionsBatch(posts),
     service.communities(),
     service.mediaForPosts(posts),
+    service.authors(
+      posts.flatMap((p) =>
+        p.reposted_by ? [p, { author_id: p.reposted_by }] : [p],
+      ),
+    ),
   ]);
-  const reposters = await service.authors(
-    posts
-      .filter((p) => p.reposted_by)
-      .map((p) => ({ author_id: p.reposted_by! })),
-  );
-  const names = new Map(
-    [...authors, ...reposters].map((a) => [a.id, a.display_name]),
-  );
+  const names = new Map(authors.map((a) => [a.id, a.display_name]));
   const communityNames = new Map(
     communities.map((c) => [c.id, c[locale === "kk" ? "name_kk" : "name_ru"]]),
   );
@@ -126,8 +123,10 @@ export async function PostList({
               <div className="app-post-content">
                 {p.reposted_by && (
                   <p className="app-repost-attribution">
-                    <Repeat2 size={14} />
-                    {names.get(p.reposted_by) ?? t("Тұрғын", "Житель")}{" "}
+                    <Repeat2 size={14} aria-hidden />
+                    <Link href={"/people/" + p.reposted_by}>
+                      {names.get(p.reposted_by) ?? t("Тұрғын", "Житель")}
+                    </Link>{" "}
                     {t("қайта жариялады", "поделился публикацией")}
                   </p>
                 )}
@@ -182,81 +181,83 @@ export async function PostList({
                         ))}
                     </div>
                   )}
-                {(!p.status || p.status === "published") && <div className="app-post-actions">
-                  <Link
-                    href={"/posts/" + p.id}
-                    aria-label={t("Пікірлер", "Комментарии")}
-                  >
-                    <MessageCircle size={18} />
-                    <span>{status?.comments ?? 0}</span>
-                  </Link>
-                  <form action={postInteraction}>
-                    <input type="hidden" name="post" value={p.id} />
-                    <input type="hidden" name="kind" value="repost" />
-                    <input
-                      type="hidden"
-                      name="enabled"
-                      value={String(!status?.reposted)}
-                    />
-                    <PostActionButton
-                      label={
-                        status?.reposted
-                          ? t("Қайта жариялауды қайтару", "Отменить репост")
-                          : t("Қайта жариялау", "Репост")
-                      }
-                      active={Boolean(status?.reposted)}
+                {(!p.status || p.status === "published") && (
+                  <div className="app-post-actions">
+                    <Link
+                      href={"/posts/" + p.id}
+                      aria-label={t("Пікірлер", "Комментарии")}
                     >
-                      <Repeat2 size={18} />
-                      <span>{status?.reposts ?? 0}</span>
-                    </PostActionButton>
-                  </form>
-                  <form action={postInteraction}>
-                    <input type="hidden" name="post" value={p.id} />
-                    <input type="hidden" name="kind" value="like" />
-                    <input
-                      type="hidden"
-                      name="enabled"
-                      value={String(!status?.liked)}
-                    />
-                    <PostActionButton
-                      label={
-                        status?.liked
-                          ? t("Ұнатуды қайтару", "Убрать нравится")
-                          : t("Ұнайды", "Нравится")
-                      }
-                      active={Boolean(status?.liked)}
-                    >
-                      <Heart
-                        size={18}
-                        fill={status?.liked ? "currentColor" : "none"}
+                      <MessageCircle size={18} />
+                      <span>{status?.comments ?? 0}</span>
+                    </Link>
+                    <form action={postInteraction}>
+                      <input type="hidden" name="post" value={p.id} />
+                      <input type="hidden" name="kind" value="repost" />
+                      <input
+                        type="hidden"
+                        name="enabled"
+                        value={String(!status?.reposted)}
                       />
-                      <span>{status?.likes ?? 0}</span>
-                    </PostActionButton>
-                  </form>
-                  <form action={postInteraction}>
-                    <input type="hidden" name="post" value={p.id} />
-                    <input type="hidden" name="kind" value="bookmark" />
-                    <input
-                      type="hidden"
-                      name="enabled"
-                      value={String(!status?.bookmarked)}
-                    />
-                    <PostActionButton
-                      label={
-                        status?.bookmarked
-                          ? t("Сақталғаннан жою", "Убрать из закладок")
-                          : t("Сақтау", "В закладки")
-                      }
-                      active={Boolean(status?.bookmarked)}
-                    >
-                      <Bookmark
-                        size={18}
-                        fill={status?.bookmarked ? "currentColor" : "none"}
+                      <PostActionButton
+                        label={
+                          status?.reposted
+                            ? t("Қайта жариялауды қайтару", "Отменить репост")
+                            : t("Қайта жариялау", "Репост")
+                        }
+                        active={Boolean(status?.reposted)}
+                      >
+                        <Repeat2 size={18} />
+                        <span>{status?.reposts ?? 0}</span>
+                      </PostActionButton>
+                    </form>
+                    <form action={postInteraction}>
+                      <input type="hidden" name="post" value={p.id} />
+                      <input type="hidden" name="kind" value="like" />
+                      <input
+                        type="hidden"
+                        name="enabled"
+                        value={String(!status?.liked)}
                       />
-                    </PostActionButton>
-                  </form>
-                  <SharePost id={p.id} locale={locale} />
-                </div>}
+                      <PostActionButton
+                        label={
+                          status?.liked
+                            ? t("Ұнатуды қайтару", "Убрать нравится")
+                            : t("Ұнайды", "Нравится")
+                        }
+                        active={Boolean(status?.liked)}
+                      >
+                        <Heart
+                          size={18}
+                          fill={status?.liked ? "currentColor" : "none"}
+                        />
+                        <span>{status?.likes ?? 0}</span>
+                      </PostActionButton>
+                    </form>
+                    <form action={postInteraction}>
+                      <input type="hidden" name="post" value={p.id} />
+                      <input type="hidden" name="kind" value="bookmark" />
+                      <input
+                        type="hidden"
+                        name="enabled"
+                        value={String(!status?.bookmarked)}
+                      />
+                      <PostActionButton
+                        label={
+                          status?.bookmarked
+                            ? t("Сақталғаннан жою", "Убрать из закладок")
+                            : t("Сақтау", "В закладки")
+                        }
+                        active={Boolean(status?.bookmarked)}
+                      >
+                        <Bookmark
+                          size={18}
+                          fill={status?.bookmarked ? "currentColor" : "none"}
+                        />
+                      </PostActionButton>
+                    </form>
+                    <SharePost id={p.id} locale={locale} />
+                  </div>
+                )}
               </div>
             </article>
           );

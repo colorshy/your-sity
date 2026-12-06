@@ -15,7 +15,12 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; message?: string; page?: string }>;
+  searchParams: Promise<{
+    error?: string;
+    message?: string;
+    page?: string;
+    comment?: string;
+  }>;
 }) {
   if (!appwriteConfig()) return <Configuration />;
   const { service, user } = await requireResident();
@@ -27,11 +32,13 @@ export default async function Page({
     if (error instanceof AccessError) notFound();
     throw error;
   }
-  const query = await searchParams,
-    page = pageNumber(query.page);
+  const query = await searchParams;
+  const requestedPage = pageNumber(query.page);
   const { t } = await translator();
-  const comments =
-    post.status === "published" ? await service.comments(id, page) : [];
+  const { comments, page, missing } =
+    post.status === "published"
+      ? await service.commentThread(id, requestedPage, query.comment)
+      : { comments: [], page: requestedPage, missing: false };
   const authors = await service.authors([post, ...comments]);
   const joined = (await service.memberships()).some(
     (m) => m.community_id === post.community_id,
@@ -41,7 +48,7 @@ export default async function Page({
       <h1>{t("Талқылау", "Обсуждение")}</h1>
       <Notice {...query} />
       {post.status === "published" && (
-        <PostList posts={[post]} authors={authors} />
+        <PostList service={service} posts={[post]} />
       )}
       <AccountConnections service={service} targetId={post.author_id} />
       {post.status !== "published" && (
@@ -81,6 +88,11 @@ export default async function Page({
         </section>
       )}
       <h2>{t("Пікірлер", "Комментарии")}</h2>
+      {missing && (
+        <p role="status">
+          {t("Пікір қолжетімсіз.", "Комментарий недоступен.")}
+        </p>
+      )}
       <Thread
         comments={comments.slice(0, 20)}
         authors={authors}

@@ -5,6 +5,7 @@ import { requireResident } from "@/lib/auth";
 import { translator } from "@/lib/locale";
 import { Shell, Configuration, Notice } from "@/components/backend/shell";
 import { CommunityCards, PostList } from "@/components/backend/data";
+import { ProfileIdentity } from "@/components/backend/profile-identity";
 import { Pagination, pageNumber } from "@/components/backend/pagination";
 import { Submit } from "@/components/backend/submit";
 import { updateProfile, signOut, resendVerification } from "@/app/actions";
@@ -18,11 +19,12 @@ export default async function Page({
   const { locale, t } = await translator();
   const params = await searchParams,
     page = pageNumber(params.page);
-  const [communities, members, city, posts] = await Promise.all([
+  const [communities, members, city, posts, counts] = await Promise.all([
     service.communities(),
     service.memberships(),
     service.repo.get("cities", profile.city_id),
     service.ownPosts(page),
+    service.relationshipCounts(user.id),
   ]);
   const ids = members.map((m) => m.community_id);
   const connections = await service.connections();
@@ -31,7 +33,7 @@ export default async function Page({
   );
   return (
     <Shell>
-      <h1>{profile.display_name}</h1>
+      <ProfileIdentity name={profile.display_name} {...counts} />
       <p>{city?.[locale === "kk" ? "name_kk" : "name_ru"]}</p>
       <Notice {...params} />
       {!user.emailVerification && (
@@ -97,11 +99,10 @@ export default async function Page({
       <Link className="all-link" href="/communities">
         {t("Қауымдастық табу", "Найти сообщество")}
       </Link>
-      <h2>{t("Менің жазбаларым", "Мои публикации")}</h2>
-      <PostList
-        posts={posts.slice(0, 20)}
-        authors={[{ id: user.id, display_name: profile.display_name }]}
-      />
+      <h2>
+        {t("Менің жазбаларым мен репосттарым", "Мои публикации и репосты")}
+      </h2>
+      <PostList posts={posts.slice(0, 20)} service={service} />
       <Pagination page={page} more={posts.length > 20} path="/profile?page=" />
     </Shell>
   );

@@ -53,7 +53,7 @@ export type Connection = Base & {
 export type Notification = Base & {
   recipient_id: string;
   actor_id: string;
-  kind: "like" | "comment" | "reply" | "follow";
+  kind: "like" | "comment" | "reply" | "follow" | "repost";
   post_id?: string | null;
   comment_id?: string | null;
   is_read: boolean;

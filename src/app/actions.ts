@@ -260,20 +260,23 @@ export async function saveComment(form: FormData) {
   const { service } = await requireResident();
   const pid = value(form, "post");
   if (!validId(pid)) redirect("/feed");
+  let cid = value(form, "comment");
   try {
-    const cid = value(form, "comment");
-    if (cid) await service.editComment(cid, value(form, "body"));
-    else
-      await service.createComment(
+    if (cid) {
+      await service.editComment(cid, value(form, "body"));
+    } else {
+      const comment = await service.createComment(
         pid,
         value(form, "body"),
         value(form, "parent"),
       );
+      cid = comment.id;
+    }
   } catch {
     redirect("/posts/" + pid + "?error=save");
   }
   revalidatePath("/", "layout");
-  redirect("/posts/" + pid);
+  redirect("/posts/" + pid + "?comment=" + cid + "#comment-" + cid);
 }
 export async function deleteComment(form: FormData) {
   await guardAction("write");
@@ -314,10 +317,10 @@ export async function resolveReport(form: FormData) {
 }
 
 export async function postInteraction(form: FormData) {
-  await guardAction("write");
-  const { service } = await requireResident();
   const pid = value(form, "post");
   if (!validId(pid)) redirect("/feed");
+  await guardAction("write", (code) => "/posts/" + pid + "?error=" + code);
+  const { service } = await requireResident();
   try {
     const kind = value(form, "kind");
     if (kind === "repost")
@@ -331,13 +334,13 @@ export async function postInteraction(form: FormData) {
   revalidatePath("/", "layout");
 }
 export async function accountConnection(form: FormData) {
-  await guardAction("write");
+  await guardAction("write", (code) => "/profile?error=" + code);
   const { service } = await requireResident();
   const uid = value(form, "target");
   if (!validId(uid)) redirect("/profile");
   const enabled = value(form, "enabled") === "true";
+  const kind = value(form, "kind");
   try {
-    const kind = value(form, "kind");
     if (kind !== "follow" && kind !== "mute" && kind !== "block")
       throw new Error();
     await service.connection(uid, kind, enabled);
@@ -345,10 +348,10 @@ export async function accountConnection(form: FormData) {
     redirect("/profile?error=save");
   }
   revalidatePath("/", "layout");
-  if (enabled) redirect("/profile");
+  if (enabled && kind !== "follow") redirect("/profile");
 }
 export async function readNotification(form: FormData) {
-  await guardAction("write");
+  await guardAction("write", (code) => "/notifications?error=" + code);
   const { service } = await requireResident();
   try {
     await service.readNotification(value(form, "notification"));

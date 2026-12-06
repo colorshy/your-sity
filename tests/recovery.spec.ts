@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 const oldPassword = "Test-password-123!";
 const newPassword = "New-test-password-321!";
 const neutralMessage =
-  "Если с этим email связан аккаунт, мы отправим ссылку для сброса пароля.";
+  "Если с этим email связан аккаунт, запрос на отправку ссылки восстановления принят.";
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/sign-in");
@@ -17,9 +17,17 @@ async function signIn(page: Page, email: string, password: string) {
 
 async function requestLink(page: Page, email: string) {
   await page.getByRole("textbox", { name: "Email" }).fill(email);
+  const submitted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/forgot-password",
+  );
   await page.getByRole("button", { name: "Отправить ссылку" }).click();
+  await submitted;
   await expect(page).toHaveURL(/\/forgot-password\?message=requested$/);
-  await expect(page.getByRole("status")).toHaveText(neutralMessage);
+  const status = page.getByRole("status");
+  await expect(status.getByText(neutralMessage, { exact: true })).toBeVisible();
+  return status.innerText();
 }
 
 async function readMail(page: Page, email: string) {
@@ -79,8 +87,12 @@ test("recovery preserves the resident profile, posts and existing session", asyn
       .click();
     await expect(recovery).toHaveURL(/\/forgot-password$/);
     await recovery.getByRole("button", { name: "РУС", exact: true }).click();
-    await requestLink(recovery, email);
-    await requestLink(recovery, `unknown-${email}`);
+    const known = await requestLink(recovery, email);
+    await recovery
+      .getByRole("link", { name: "Отправить запрос ещё раз" })
+      .click();
+    await expect(recovery).toHaveURL(/\/forgot-password$/);
+    expect(await requestLink(recovery, `unknown-${email}`)).toBe(known);
     const mail = await readMail(recovery, email);
     const callback = new URL(mail);
     callback.searchParams.set("next", "https://example.invalid");

@@ -40,10 +40,7 @@ export default async function Page({
       <Link className="all-link" href={"/create?community=" + id}>
         {t("Жазба жасау", "Создать публикацию")}
       </Link>
-      <PostList
-        posts={posts.slice(0, 20)}
-        authors={await service.authors(posts.slice(0, 20))}
-      />
+      <PostList posts={posts.slice(0, 20)} service={service} />
       <Pagination
         page={page}
         more={posts.length > 20}

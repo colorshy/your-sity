@@ -202,6 +202,18 @@ test(
       await expect(
         alice.getByRole("button", { name: "Нравится", exact: true }),
       ).toBeVisible();
+      await bob.goto("/feed?mode=city");
+      await bob.locator(".feed-filter select").selectOption("drivers");
+      await bob.getByRole("button", { name: "Применить", exact: true }).click();
+      await expect(bob).toHaveURL(/mode=city&community=drivers/);
+      await expect(bob.locator(".post").filter({ hasText: token })).toHaveCount(
+        0,
+      );
+      await bob.locator(".feed-filter select").selectOption("events");
+      await bob.getByRole("button", { name: "Применить", exact: true }).click();
+      await expect(bob.locator(".post").filter({ hasText: token })).toHaveCount(
+        1,
+      );
       await bob.goto("/saved");
       await expect(bob.locator(".post")).toContainText(
         "Beta shared post " + token,
@@ -258,17 +270,72 @@ test(
       await expect(notification).toContainText("Прочитано");
       await bob.reload();
       await expect(notification).toContainText("Прочитано");
-      await bob.goto(postURL);
+      await notification.getByRole("link", { name: "Обсуждение" }).click();
+      await expect(bob).toHaveURL(/\?comment=[a-z0-9]+#comment-[a-z0-9]+$/);
+      await expect(
+        bob.locator(`[data-parent-id="${commentId}"]`),
+      ).toContainText("Alice reply " + token);
+      await bob.getByRole("button", { name: "Репост", exact: true }).click();
+      await expect(
+        bob.getByRole("button", { name: "Отменить репост" }),
+      ).toBeVisible();
+      await bob.goto("/profile");
+      const repost = bob.locator(".post").filter({ hasText: token });
+      await expect(repost.locator(".app-repost-attribution")).toContainText(
+        "поделился публикацией",
+      );
+      await repost
+        .locator(".app-post-meta")
+        .locator(`a[href="/people/${authorId}"]`)
+        .click();
+      const aliceProfile = new URL("/people/" + authorId, baseURL).href;
+      await expect(bob).toHaveURL(aliceProfile);
       await bob
         .getByRole("button", { name: "Подписаться", exact: true })
         .click();
-      await expect(bob).toHaveURL(/\/profile$/);
-      await alice.goto("/notifications");
       await expect(
-        alice
-          .locator("[data-notification-id]")
-          .filter({ hasText: "Подписался на вас" }),
-      ).toHaveCount(1);
+        bob.getByRole("button", { name: "Отписаться", exact: true }),
+      ).toBeVisible();
+      await expect(bob).toHaveURL(aliceProfile);
+      await bob.reload();
+      await expect(
+        bob.locator(".profile-counts div").filter({ hasText: "Подписчики" }),
+      ).toContainText("1");
+      await bob.goto("/profile");
+      await expect(
+        bob.locator(".profile-counts div").filter({ hasText: "Подписки" }),
+      ).toContainText("1");
+      await alice.goto("/notifications");
+      for (const event of [
+        "Подписался на вас",
+        "Поделился вашей публикацией",
+        "Отметил вашу публикацию",
+        "Оставил комментарий",
+      ]) {
+        await expect(
+          alice.locator("[data-notification-id]").filter({ hasText: event }),
+        ).toHaveCount(1);
+      }
+      await bob.goto(aliceProfile);
+      await bob
+        .getByRole("button", { name: "Отписаться", exact: true })
+        .click();
+      await expect(
+        bob.getByRole("button", { name: "Подписаться", exact: true }),
+      ).toBeVisible();
+      await bob.reload();
+      await expect(
+        bob.locator(".profile-counts div").filter({ hasText: "Подписчики" }),
+      ).toContainText("0");
+      await bob.goto(postURL);
+      await bob.getByRole("button", { name: "Отменить репост" }).click();
+      await expect(
+        bob.getByRole("button", { name: "Репост", exact: true }),
+      ).toBeVisible();
+      await bob.goto("/profile");
+      await expect(bob.locator(".post").filter({ hasText: token })).toHaveCount(
+        0,
+      );
       await bob.goto(postURL);
       await bob.getByRole("button", { name: "Заглушить", exact: true }).click();
       await expect(bob).toHaveURL(/\/profile$/);
@@ -281,8 +348,8 @@ test(
         .getByRole("button", { name: "Отменить заглушение", exact: true })
         .click();
       await expect(
-        bob.getByRole("button", { name: "Заглушить", exact: true }),
-      ).toBeVisible();
+        bob.locator(`[data-connection-target="${authorId}"]`),
+      ).toHaveCount(0);
       await bob.goto(postURL);
       await expect(bob.locator(".post-body")).toContainText(token);
       await bob
