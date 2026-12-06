@@ -28,6 +28,7 @@ export async function RecoveryPage({
     configured = false;
     error = "unavailable";
   }
+  const requested = !reset && params.message === "requested" && !error;
   const hasLink =
     reset &&
     Boolean(
@@ -56,22 +57,32 @@ export async function RecoveryPage({
           <h1>
             {reset
               ? t("Жаңа құпиясөз", "Новый пароль")
-              : t("Құпиясөзді қалпына келтіру", "Восстановление пароля")}
+              : requested
+                ? t("Поштаңызды тексеріңіз", "Проверьте почту")
+                : t("Құпиясөзді қалпына келтіру", "Восстановление пароля")}
           </h1>
           {validationError ? (
             <p role="alert">{validationError}</p>
           ) : (
             <Notice error={error} />
           )}
-          {!reset && params.message === "requested" && !error && (
-            <p role="status">
-              {t(
-                "Бұл email аккаунтқа тіркелген болса, құпиясөзді қалпына келтіру сілтемесі жіберіледі.",
-                "Если с этим email связан аккаунт, мы отправим ссылку для сброса пароля.",
-              )}
-            </p>
+          {requested && (
+            <div role="status" aria-live="polite">
+              <p>
+                {t(
+                  "Егер осы email-ге аккаунт тіркелген болса, құпиясөзді қалпына келтіру сілтемесін жіберуге сұрау қабылданды.",
+                  "Если с этим email связан аккаунт, запрос на отправку ссылки восстановления принят.",
+                )}
+              </p>
+              <p>
+                {t(
+                  "Кіріс хаттарды және Спам қалтасын тексеріңіз. Хат келмесе, тіркелген email-ді енгізгеніңізді тексеріп, сәл кейінірек қайта көріңіз.",
+                  "Проверьте входящие и папку «Спам». Если письма нет, убедитесь, что указали email регистрации, и попробуйте снова позже.",
+                )}
+              </p>
+            </div>
           )}
-          {(!reset || (hasLink && error !== "link")) && (
+          {(!requested && (!reset || (hasLink && error !== "link"))) && (
             <form action={reset ? resetPassword : requestRecovery}>
               {reset ? (
                 <>
@@ -132,6 +143,11 @@ export async function RecoveryPage({
             </form>
           )}
           <div className={styles.authLinks}>
+            {requested && (
+              <Link href="/forgot-password">
+                {t("Қайталап көру", "Отправить запрос ещё раз")}
+              </Link>
+            )}
             <Link href="/sign-in">
               {t("Кіру бетіне оралу", "Вернуться ко входу")}
             </Link>
