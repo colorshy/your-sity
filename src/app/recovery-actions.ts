@@ -47,9 +47,11 @@ export async function requestRecovery(form: FormData) {
           url: new URL("/auth/recovery", origin).href,
         }),
       );
-    } catch (error) {
-      if (!(error instanceof BackendUnavailableError && error.code === 404))
-        operationLog("recovery_delivery", "failed", "auth");
+      // Provider accepted the request; this does not guarantee inbox delivery.
+      operationLog("recovery_delivery", "success", "auth");
+    } catch {
+      // Do not expose account existence, provider errors, or email addresses.
+      operationLog("recovery_delivery", "failed", "auth");
     }
   });
   redirect("/forgot-password?message=requested");
