@@ -508,3 +508,119 @@ test("discovery and composer guide a new resident without demo content", async (
     ),
   ).toBe(true);
 });
+
+test("friend requests persist across independent resident sessions (local Appwrite fixture)", async ({
+  browser,
+  baseURL,
+  viewport,
+  isMobile,
+  hasTouch,
+  userAgent,
+}) => {
+  test.skip(live, "Local fixture only");
+  test.setTimeout(120000);
+  const options = {
+    baseURL,
+    viewport: viewport ?? undefined,
+    isMobile,
+    hasTouch,
+    userAgent,
+  };
+  const a = await browser.newContext(options);
+  const b = await browser.newContext(options);
+  const alice = await a.newPage();
+  const bob = await b.newPage();
+  const token = randomUUID().slice(0, 8);
+  const aliceEmail = `friends-a-${token}@example.test`;
+  const bobEmail = `friends-b-${token}@example.test`;
+  const profile = (email: string) =>
+    "/people/" + createHash("sha256").update(email).digest("hex").slice(0, 32);
+  const button = (page: Page, name: string) =>
+    page.getByRole("button", { name, exact: true });
+  try {
+    await alice.goto("/friends");
+    await expect(alice).toHaveURL(/\/sign-in$/);
+    await account(alice, aliceEmail, "Friends Alice", "Test-password-123!");
+    await account(bob, bobEmail, "Friends Bob", "Test-password-123!");
+    await alice.goto("/profile");
+    await alice.getByRole("link", { name: "Друзья", exact: true }).click();
+    await expect(alice).toHaveURL(/\/friends$/);
+
+    await alice.goto(profile(bobEmail));
+    await button(alice, "Добавить в друзья").click();
+    await expect(alice.getByText("Заявка отправлена")).toBeVisible();
+    await alice.reload();
+    await expect(button(alice, "Отменить заявку")).toBeVisible();
+    await expect(button(alice, "Подписаться")).toBeVisible();
+    await alice.goto("/friends");
+    await expect(
+      alice
+        .getByRole("region", { name: "Исходящие заявки" })
+        .getByText("Friends Bob"),
+    ).toBeVisible();
+    await bob.goto("/notifications");
+    await expect(
+      bob.getByText("Отправил заявку в друзья", { exact: true }),
+    ).toHaveCount(1);
+    await bob.goto(profile(aliceEmail));
+    await expect(bob.getByText("Ответить на заявку")).toBeVisible();
+    await bob.goto("/friends");
+    await bob.reload();
+    const incoming = bob.getByRole("region", { name: "Входящие заявки" });
+    await expect(incoming.getByText("Friends Alice")).toBeVisible();
+    await incoming.getByRole("button", { name: "Отклонить" }).click();
+    await expect(incoming.getByText("Пока пусто")).toBeVisible();
+
+    await alice.goto(profile(bobEmail));
+    await button(alice, "Добавить в друзья").click();
+    await button(alice, "Отменить заявку").click();
+    await expect(button(alice, "Добавить в друзья")).toBeVisible();
+    await bob.reload();
+    await expect(incoming.getByText("Пока пусто")).toBeVisible();
+
+    await button(alice, "Добавить в друзья").click();
+    await expect(button(alice, "Отменить заявку")).toBeVisible();
+    await bob.reload();
+    await incoming.getByRole("button", { name: "Принять" }).click();
+    await expect(
+      bob
+        .getByRole("region", { name: "Список друзей" })
+        .getByText("Friends Alice"),
+    ).toBeVisible();
+    await alice.reload();
+    await expect(alice.getByText("В друзьях", { exact: true })).toBeVisible();
+    await alice.goto("/friends");
+    await expect(
+      alice
+        .getByRole("region", { name: "Список друзей" })
+        .getByText("Friends Bob"),
+    ).toBeVisible();
+    expect(
+      await alice.locator("body").evaluate((body) => body.scrollWidth),
+    ).toBeLessThanOrEqual(viewport!.width);
+    await alice.goto("/notifications");
+    await expect(
+      alice.getByText("Принял заявку в друзья", { exact: true }),
+    ).toHaveCount(1);
+    await alice.reload();
+    await expect(
+      alice.getByText("Принял заявку в друзья", { exact: true }),
+    ).toHaveCount(1);
+
+    await bob.goto(profile(aliceEmail));
+    await expect(bob.getByText("В друзьях", { exact: true })).toBeVisible();
+    await button(bob, "Заблокировать").click();
+    await expect(bob).toHaveURL(/\/profile$/);
+    await alice.goto("/friends");
+    await expect(
+      alice
+        .getByRole("region", { name: "Список друзей" })
+        .getByText("Пока пусто"),
+    ).toBeVisible();
+    await alice.goto(profile(bobEmail));
+    await expect(alice.getByRole("heading", { name: "404" })).toBeVisible();
+    await expect(button(alice, "Добавить в друзья")).toHaveCount(0);
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+  }
+});

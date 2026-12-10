@@ -42,6 +42,15 @@ export default async function Page({
   const names = new Map(
     authors.map((author) => [author.id, author.display_name]),
   );
+  const descriptions = {
+    like: t("Жазбаңызды ұнатты", "Отметил вашу публикацию"),
+    follow: t("Сізге жазылды", "Подписался на вас"),
+    reply: t("Пікіріңізге жауап берді", "Ответил на ваш комментарий"),
+    repost: t("Жазбаңызды қайта жариялады", "Поделился вашей публикацией"),
+    comment: t("Пікір қалдырды", "Оставил комментарий"),
+    friend_request: t("Достық сұрауын жіберді", "Отправил заявку в друзья"),
+    friend_accepted: t("Достық сұрауын қабылдады", "Принял заявку в друзья"),
+  };
   return (
     <Shell>
       <h1>{title}</h1>
@@ -58,20 +67,10 @@ export default async function Page({
             <Link href={"/people/" + n.actor_id}>
               {names.get(n.actor_id) ?? t("Тұрғын", "Житель")}
             </Link>
-            <p>
-              {n.kind === "like"
-                ? t("Жазбаңызды ұнатты", "Отметил вашу публикацию")
-                : n.kind === "follow"
-                  ? t("Сізге жазылды", "Подписался на вас")
-                  : n.kind === "reply"
-                    ? t("Пікіріңізге жауап берді", "Ответил на ваш комментарий")
-                    : n.kind === "repost"
-                      ? t(
-                          "Жазбаңызды қайта жариялады",
-                          "Поделился вашей публикацией",
-                        )
-                      : t("Пікір қалдырды", "Оставил комментарий")}
-            </p>
+            <p>{descriptions[n.kind]}</p>
+            {(n.kind === "friend_request" || n.kind === "friend_accepted") && (
+              <Link href="/friends">{t("Достар", "Друзья")}</Link>
+            )}
             {n.post_id && (
               <Link
                 href={

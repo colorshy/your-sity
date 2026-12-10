@@ -169,6 +169,18 @@ export const definitions: Record<Table, Definition> = {
     ],
     indexes: [index("yc_notifications_recipient", ["recipient_id"])],
   },
+  friendships: {
+    columns: [
+      string("requester_id"),
+      string("recipient_id"),
+      string("request_id"),
+      string("status", 16),
+    ],
+    indexes: [
+      index("yc_friends_requester", ["requester_id", "status"]),
+      index("yc_friends_recipient", ["recipient_id", "status"]),
+    ],
+  },
   post_reposts: {
     columns: mvp5Columns.post_reposts,
     indexes: mvp5Indexes.post_reposts.map((i) => ({

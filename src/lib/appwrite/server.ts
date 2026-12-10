@@ -5,10 +5,10 @@ configureTransport();
 import { Account, Client, TablesDB } from "node-appwrite";
 import { cookies } from "next/headers";
 import { cache } from "react";
-import { appwriteConfig, sessionCookie } from "./config";
+import { appwriteConfig, isolatedProjectId, sessionCookie } from "./config";
 import {
   inspectSchema,
-  tables,
+  tablesForProject,
   type Schema,
   type TableMetadata,
 } from "./schema";
@@ -44,7 +44,7 @@ export const getRepository = cache(async () => {
   const config = appwriteConfig();
   if (!config) throw new Error("Appwrite not configured");
   const db = new TablesDB(apiClient());
-  const schemas = {} as Record<(typeof tables)[number], Schema>;
+  const tables = tablesForProject(config.project === isolatedProjectId);
   const metadata = await Promise.all(
     tables.map((table) =>
       providerCall(() =>
@@ -52,6 +52,7 @@ export const getRepository = cache(async () => {
       ),
     ),
   );
+  const schemas = {} as Record<(typeof tables)[number], Schema>;
   tables.forEach((table, i) => {
     schemas[table] = inspectSchema(
       table,

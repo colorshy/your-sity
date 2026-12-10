@@ -1,10 +1,10 @@
 /** Optional direct Appwrite audit; not a Vercel deployment prerequisite. Never prints secrets. */
 import { Client, TablesDB } from "node-appwrite";
-import { appwriteConfig } from "../src/lib/appwrite/config";
+import { appwriteConfig, isolatedProjectId } from "../src/lib/appwrite/config";
 import { configureTransport } from "../src/lib/appwrite/transport";
 import {
   inspectSchema,
-  tables,
+  tablesForProject,
   type Schema,
   type TableMetadata,
 } from "../src/lib/appwrite/schema";
@@ -33,6 +33,7 @@ async function main() {
         .setProject(config.project)
         .setKey(config.key),
     );
+    const tables = tablesForProject(config.project === isolatedProjectId);
     const metadata = await Promise.all(
       tables.map((table) =>
         api.getTable({ databaseId: config.database, tableId: table }),

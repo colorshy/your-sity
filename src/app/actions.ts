@@ -350,6 +350,33 @@ export async function accountConnection(form: FormData) {
   revalidatePath("/", "layout");
   if (enabled && kind !== "follow") redirect("/profile");
 }
+export async function changeFriendship(form: FormData) {
+  const uid = value(form, "target");
+  const path =
+    validId(uid) && value(form, "source") === "profile"
+      ? "/people/" + uid
+      : "/friends";
+  await guardAction("write", (code) => path + "?error=" + code);
+  const { service } = await requireResident();
+  const operation = value(form, "operation");
+  const request = value(form, "request");
+  try {
+    if (
+      !validId(uid) ||
+      (operation !== "send" &&
+        operation !== "accept" &&
+        operation !== "decline" &&
+        operation !== "cancel") ||
+      (operation !== "send" && !validId(request))
+    )
+      throw new Error();
+    await service.changeFriendship(uid, operation, request);
+  } catch {
+    redirect(path + "?error=save");
+  }
+  revalidatePath("/", "layout");
+  redirect(path);
+}
 export async function readNotification(form: FormData) {
   await guardAction("write", (code) => "/notifications?error=" + code);
   const { service } = await requireResident();

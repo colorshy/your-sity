@@ -3,7 +3,8 @@ import { appwriteConfig } from "@/lib/appwrite/config";
 import { requireResident } from "@/lib/auth";
 import { translator } from "@/lib/locale";
 import { AccessError } from "@/lib/appwrite/policy";
-import { Shell, Configuration } from "@/components/backend/shell";
+import { Shell, Configuration, Notice } from "@/components/backend/shell";
+import { FriendshipControls } from "@/components/backend/friendship";
 import { AccountConnections } from "@/components/backend/interactions";
 import { ProfileIdentity } from "@/components/backend/profile-identity";
 import { PostList } from "@/components/backend/data";
@@ -13,20 +14,22 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; error?: string }>;
 }) {
   if (!appwriteConfig()) return <Configuration />;
   const { service, user } = await requireResident();
   const { id } = await params;
   if (id === user.id) redirect("/profile");
   const { t } = await translator();
-  const page = pageNumber((await searchParams).page);
-  let profile, posts, counts;
+  const { page: requestedPage, error } = await searchParams;
+  const page = pageNumber(requestedPage);
+  let profile, posts, counts, friendship;
   try {
-    [profile, posts, counts] = await Promise.all([
+    [profile, posts, counts, friendship] = await Promise.all([
       service.target(id),
       service.authorPosts(id, page),
       service.relationshipCounts(id),
+      service.repo.supportsFriendships ? service.friendship(id) : null,
     ]);
   } catch (error) {
     if (error instanceof AccessError) notFound();
@@ -36,6 +39,15 @@ export default async function Page({
     <Shell>
       <ProfileIdentity name={profile.display_name} {...counts} />
       <p>{t("Шымкент тұрғыны", "Житель Шымкента")}</p>
+      <Notice error={error} />
+      {service.repo.supportsFriendships && (
+        <FriendshipControls
+          row={friendship}
+          actor={user.id}
+          target={id}
+          source="profile"
+        />
+      )}
       <AccountConnections service={service} targetId={id} />
       <h2>{t("Жазбалар мен репосттар", "Публикации и репосты")}</h2>
       <PostList posts={posts.slice(0, 20)} service={service} />

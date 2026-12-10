@@ -50,10 +50,24 @@ export type Connection = Base & {
   target_id: string;
   kind: "follow" | "mute" | "block";
 };
+export type Friendship = Base & {
+  requester_id: string;
+  recipient_id: string;
+  request_id: string;
+  status: "pending" | "accepted" | "declined" | "cancelled";
+};
+export type FriendOperation = "send" | "accept" | "decline" | "cancel";
 export type Notification = Base & {
   recipient_id: string;
   actor_id: string;
-  kind: "like" | "comment" | "reply" | "follow" | "repost";
+  kind:
+    | "like"
+    | "comment"
+    | "reply"
+    | "follow"
+    | "repost"
+    | "friend_request"
+    | "friend_accepted";
   post_id?: string | null;
   comment_id?: string | null;
   is_read: boolean;
@@ -72,11 +86,13 @@ export type Rows = {
   posts: Post;
   comments: Comment;
   reports: Report;
+  friendships: Friendship;
 };
 export type Table = keyof Rows;
 export type Filter = { field: string; value: string | string[] | boolean };
 export type Page = { limit?: number; offset?: number; desc?: boolean };
 export interface Repository {
+  readonly supportsFriendships?: boolean;
   get<K extends Table>(table: K, id: string): Promise<Rows[K] | null>;
   list<K extends Table>(
     table: K,

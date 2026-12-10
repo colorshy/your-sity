@@ -143,3 +143,29 @@ Photo attachments remain unavailable. The repository has no authorized storage b
 6. Two-user tests for forged attachment IDs, cross-account reads/writes/deletes, hidden/deleted post images, membership loss, malformed/oversized files and duplicate publish retries.
 
 These are requirements for future authorized work, not claims of deployed infrastructure. Text publishing retains the existing server validation, membership checks and transactions.
+
+## MVP 5.5 — isolated friendships
+
+After separate approval, use the isolated bootstrap planner for Frankfurt project
+`6ab4b121002386b3d769`, database `your_city_db`. For an already provisioned lab,
+the expected dry-run delta is exactly `create-table:friendships`. Investigate any
+other operation before applying. The table is enabled with empty permissions and
+row security off. Add required scalar string columns `requester_id`,
+`recipient_id`, `request_id` (36 each) and `status` (16). Add key indexes
+`yc_friends_requester` on `(requester_id, status)` and `yc_friends_recipient`
+on `(recipient_id, status)`. Wait for columns and indexes to become available
+and replan to zero operations before deploying this revision to Preview.
+
+Appwrite's unique row ID derives from the sorted pair of Account IDs. Each new
+request gets a fresh `request_id`. Acceptance, decline and cancellation check
+the request ID and the actor's role. Accepted friendships appear for both
+participants. Blocking removes the pair atomically and unblocking does not
+restore it. The existing server-private `notifications` table supports
+`friend_request` and `friend_accepted` in its current string column. Existing
+rows and tables require no backfill or changes. The shared project does not load
+the friendships table or enable friendship actions.
+
+Check `/api/ready` on the immutable isolated Preview and verify two authorized
+test accounts, notification delivery, refresh persistence, concurrent requests
+and block behavior against real Appwrite. Local fixture results cover the app
+and SDK contract, while hosted permission and transaction checks remain separate.

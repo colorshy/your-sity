@@ -36,6 +36,11 @@ export default async function Page({
       <ProfileIdentity name={profile.display_name} {...counts} />
       <p>{city?.[locale === "kk" ? "name_kk" : "name_ru"]}</p>
       <Notice {...params} />
+      {service.repo.supportsFriendships && (
+        <Link className="join" href="/friends">
+          {t("Достар", "Друзья")}
+        </Link>
+      )}
       {!user.emailVerification && (
         <form action={resendVerification}>
           <p>{t("Email мекенжайын растаңыз", "Подтвердите email")}</p>

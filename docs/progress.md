@@ -438,3 +438,17 @@ Local SDK fixtures are not hosted Appwrite evidence. Hosted schema/permission ve
 3. On A, verify a single like, comment, repost and follow event. A replies and B follows the reply notification to the anchored comment. Mark it read and reload. Undo like, bookmark, repost and follow, then refresh both accounts. Repeating an interaction must not duplicate its original notification.
 4. Check unilateral mute, bilateral block and undo. Verify hidden actors disappear from the applicable feeds, profiles, notifications and media. Delete only the disposable post and verify it no longer appears for B via its direct URL, feed, notification or image URL. Use existing moderation acceptance for hidden content. Exercise independent sessions, logout and expired authentication. Confirm that B cannot edit A's content or mark A's private notification read.
 5. Exercise password recovery on one disposable account using a real inbox, with Preview Authentication already active in that browser. Verify new sign-in and existing profile and content. Check the same screens on desktop, tablet and a narrow mobile viewport. Keep external invitations closed and treat Kazakhstan data residency as unresolved.
+
+## MVP 5.5 — friends
+
+- Resident profiles and the Friends page show outgoing, incoming and mutually
+  accepted friendships in Russian and Kazakh. Request and acceptance
+  notifications use the existing activity feed.
+- A private, isolated-only Appwrite table persists one row per pair with a
+  request ID for rejecting stale actions. Participant transaction fences
+  coordinate with bilateral blocking. Follow and unfollow retain their
+  existing behavior.
+- The isolated bootstrap planner adds the new table and two indexes. See
+  [backend requirements](../BACKEND_REQUIREMENTS.md) for the separately
+  approved migration and Preview acceptance steps. No hosted migration or
+  acceptance was performed.

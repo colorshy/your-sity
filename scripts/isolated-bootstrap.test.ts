@@ -54,18 +54,39 @@ function complete(): BootstrapSnapshot {
     ),
   };
 }
-test("empty isolated project plans database, 13 tables, bucket and deterministic seeds", () => {
+test("empty isolated project plans database, 14 tables, bucket and deterministic seeds", () => {
   const operations = planIsolatedBootstrap({ tables: [], rows: {} });
   assert.equal(
     operations.filter((x) => x.startsWith("create-table:")).length,
-    13,
+    14,
   );
   assert.equal(operations.filter((x) => x.startsWith("create-row:")).length, 8);
   assert.ok(operations.includes("create-database:" + isolatedDatabase));
   assert.ok(operations.includes("create-bucket:" + mediaBucket));
   assert.deepEqual(planIsolatedBootstrap(complete()), []);
-  assert.equal(Object.keys(fields).length, 13);
+  assert.equal(Object.keys(fields).length, 14);
   assert.equal(isolatedProject, "6ab4b121002386b3d769");
+});
+test("MVP 5.5 adds only the private friendships table to the provisioned lab", () => {
+  const snapshot = complete();
+  const friendships = snapshot.tables.find(
+    (table) => table.$id === "friendships",
+  )!;
+  snapshot.tables = snapshot.tables.filter((table) => table !== friendships);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), [
+    "create-table:friendships",
+  ]);
+
+  snapshot.tables.push(friendships);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), []);
+  friendships.$permissions = ['read("users")'];
+  assert.throws(() => planIsolatedBootstrap(snapshot), /Unsafe table policy/);
+  friendships.$permissions = [];
+  friendships.indexes!.pop();
+  assert.throws(
+    () => planIsolatedBootstrap(snapshot),
+    /Required index missing/,
+  );
 });
 test("partial bootstrap resumes and never rewrites existing rows", () => {
   const snapshot = complete();

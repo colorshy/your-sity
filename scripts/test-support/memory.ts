@@ -8,6 +8,9 @@ import type {
   Page,
 } from "../../src/lib/appwrite/types";
 export class Memory implements Repository {
+  get supportsFriendships() {
+    return true;
+  }
   rows = new Map<string, Base & Record<string, unknown>>();
   async get<K extends Table>(table: K, id: string) {
     return (this.rows.get(table + ":" + id) as Rows[K]) ?? null;

@@ -505,3 +505,120 @@ test("For You stops reading originals once the visible ranking window is full", 
   assert.equal((await alice.posts("for-you")).length, 21);
   assert.equal((repo as CountingMemory).postReads, 2);
 });
+
+test("friend requests are private, reciprocal on acceptance and independent of follows", async () => {
+  const { repo, alice, bob } = await setup();
+  await assert.rejects(alice.changeFriendship("alice", "send"));
+  await alice.connection("bob", "follow", true);
+  const sends = await Promise.allSettled([
+    alice.changeFriendship("bob", "send"),
+    alice.changeFriendship("bob", "send"),
+  ]);
+  assert.ok(sends.some((result) => result.status === "fulfilled"));
+  await alice.changeFriendship("bob", "send");
+  await assert.rejects(bob.changeFriendship("alice", "send"));
+  const [request] = await repo.list("friendships");
+  assert.equal((await repo.list("friendships")).length, 1);
+  assert.equal(request.status, "pending");
+  assert.equal(request.requester_id, "alice");
+  assert.equal(request.recipient_id, "bob");
+  assert.equal(
+    (await bob.notifications()).filter((n) => n.kind === "friend_request")
+      .length,
+    1,
+  );
+  const fresh = new CityService(repo, { id: "bob", name: "Bob" });
+  assert.equal(
+    (await fresh.friendship("alice"))?.request_id,
+    request.request_id,
+  );
+  await assert.rejects(
+    alice.changeFriendship("bob", "accept", request.request_id),
+  );
+  await assert.rejects(
+    alice.changeFriendship("bob", "decline", request.request_id),
+  );
+  await assert.rejects(
+    bob.changeFriendship("alice", "cancel", request.request_id),
+  );
+
+  const outsider = new CityService(repo, { id: "other", name: "Other" });
+  await repo.create("profiles", "other", {
+    user_id: "other",
+    display_name: "Other",
+    city_id: "shymkent",
+    locale: "ru",
+    onboarded: true,
+  });
+  await assert.rejects(
+    outsider.changeFriendship("alice", "accept", request.request_id),
+  );
+  assert.deepEqual(await outsider.friends(), []);
+  assert.equal(await outsider.friendship("alice"), null);
+
+  await fresh.changeFriendship("alice", "accept", request.request_id);
+  await fresh.changeFriendship("alice", "accept", request.request_id);
+  assert.deepEqual(
+    (await alice.friends()).map(({ uid, row }) => [uid, row.status]),
+    [["bob", "accepted"]],
+  );
+  assert.deepEqual(
+    (await fresh.friends()).map(({ uid, row }) => [uid, row.status]),
+    [["alice", "accepted"]],
+  );
+  assert.deepEqual(
+    (await alice.notifications()).map((n) => n.kind),
+    ["friend_accepted"],
+  );
+  assert.equal((await alice.connections())[0].kind, "follow");
+  await assert.rejects(
+    alice.changeFriendship("bob", "cancel", request.request_id),
+  );
+});
+
+test("decline and cancel persist and stale forms cannot respond to a replacement request", async () => {
+  const { alice, bob, repo } = await setup();
+  await alice.changeFriendship("bob", "send");
+  const first = (await bob.friendship("alice"))!;
+  await bob.changeFriendship("alice", "decline", first.request_id);
+  assert.equal((await repo.get("friendships", first.id))?.status, "declined");
+  assert.deepEqual(await bob.friends(), []);
+  await alice.changeFriendship("bob", "send");
+  const next = (await bob.friendship("alice"))!;
+  assert.notEqual(next.request_id, first.request_id);
+  await assert.rejects(
+    bob.changeFriendship("alice", "accept", first.request_id),
+  );
+  await alice.changeFriendship("bob", "cancel", next.request_id);
+  assert.equal((await repo.get("friendships", first.id))?.status, "cancelled");
+  await assert.rejects(
+    bob.changeFriendship("alice", "accept", next.request_id),
+  );
+  assert.deepEqual(await alice.friends(), []);
+  assert.equal(await bob.friendship("alice"), null);
+});
+
+test("blocking clears pending and accepted friendships and denies requests until unblocked", async () => {
+  const { alice, bob, repo } = await setup();
+  for (const accept of [false, true]) {
+    await alice.changeFriendship("bob", "send");
+    const request = (await bob.friendship("alice"))!;
+    if (accept)
+      await bob.changeFriendship("alice", "accept", request.request_id);
+    await bob.connection("alice", "block", true);
+    assert.deepEqual(await alice.friends(), []);
+    assert.deepEqual(await bob.friends(), []);
+    assert.deepEqual(await repo.list("friendships"), []);
+    assert.deepEqual(await bob.notifications(), []);
+    await assert.rejects(alice.changeFriendship("bob", "send"));
+    await assert.rejects(
+      bob.changeFriendship("alice", "accept", request.request_id),
+    );
+    await bob.connection("alice", "block", false);
+    assert.equal(await alice.friendship("bob"), null);
+  }
+  await alice.changeFriendship("bob", "send");
+  await repo.update("profiles", "bob", { onboarded: false });
+  assert.deepEqual(await alice.friends(), []);
+  await assert.rejects(alice.friendship("bob"));
+});

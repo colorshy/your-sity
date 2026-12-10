@@ -7,9 +7,18 @@ export class AppwriteRepository implements Repository {
   constructor(
     private db: TablesDB,
     private databaseId: string,
-    private schemas: Record<Table, Schema>,
+    private schemas: Record<Exclude<Table, "friendships">, Schema> &
+      Partial<Record<"friendships", Schema>>,
     private transactionId?: string,
   ) {}
+  get supportsFriendships() {
+    return Boolean(this.schemas.friendships);
+  }
+  private schema(table: Table) {
+    const schema = this.schemas[table];
+    if (!schema) throw new Error("Unavailable table");
+    return schema;
+  }
   private normalize<K extends Table>(
     table: K,
     row: Record<string, unknown>,
@@ -18,7 +27,7 @@ export class AppwriteRepository implements Repository {
       id: row.$id,
       created_at: row.$createdAt,
     };
-    for (const [field, key] of Object.entries(this.schemas[table].keys))
+    for (const [field, key] of Object.entries(this.schema(table).keys))
       value[field] = row[key];
     if (table === "communities") {
       if (typeof row.category === "string") value.category = row.category;
@@ -30,7 +39,7 @@ export class AppwriteRepository implements Repository {
   private encode(table: Table, data: object) {
     const out: Record<string, unknown> = {};
     for (const [field, value] of Object.entries(data)) {
-      const key = this.schemas[table].keys[field];
+      const key = this.schema(table).keys[field];
       if (!key) throw new Error("Unmapped write field");
       out[key] = value;
     }
@@ -70,7 +79,7 @@ export class AppwriteRepository implements Repository {
       Query.equal(
         f.field === "id"
           ? "$id"
-          : (this.schemas[table].keys[f.field] ?? f.field),
+          : (this.schema(table).keys[f.field] ?? f.field),
         Array.isArray(f.value) ? f.value : [f.value],
       ),
     );

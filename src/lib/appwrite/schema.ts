@@ -58,6 +58,12 @@ export const fields: Record<Table, Record<string, string[]>> = {
     status: ["status"],
   },
   post_reposts: { user_id: ["user_id"], post_id: ["post_id"] },
+  friendships: {
+    requester_id: ["requester_id"],
+    recipient_id: ["recipient_id"],
+    request_id: ["request_id"],
+    status: ["status"],
+  },
   post_media: {
     post_id: ["post_id"],
     file_id: ["file_id"],
@@ -78,6 +84,9 @@ export const uniqueFields: Partial<Record<Table, string[]>> = {
   connections: ["user_id", "target_id", "kind"],
 };
 export const tables = Object.keys(fields) as Table[];
+export function tablesForProject(isolated: boolean) {
+  return isolated ? tables : tables.filter((table) => table !== "friendships");
+}
 export type Column = {
   key: string;
   type: string;
@@ -207,6 +216,7 @@ export function inspectSchema(
         "bookmarks",
         "connections",
         "notifications",
+        "friendships",
       ].includes(table) &&
       !(
         table === "notifications" && ["post_id", "comment_id"].includes(field)
@@ -228,7 +238,8 @@ export function inspectSchema(
             ? 1000
             : field.endsWith("_id") || field === "social_version"
               ? 36
-              : field === "kind"
+              : field === "kind" ||
+                  (table === "friendships" && field === "status")
                 ? 16
                 : 0;
     if (minimum && capacity < minimum)
@@ -236,9 +247,11 @@ export function inspectSchema(
     if (field === "status" && c.elements) {
       for (const v of table === "reports"
         ? ["open", "resolved", "dismissed"]
-        : ["published", "hidden", "deleted"])
+        : table === "friendships"
+          ? ["pending", "accepted", "declined", "cancelled"]
+          : ["published", "hidden", "deleted"])
         if (!c.elements.includes(v))
-          throw new Error("Unsupported moderation enum");
+          throw new Error("Unsupported status enum: " + table);
     }
     keys[field] = c.key;
   }
@@ -264,11 +277,20 @@ export function inspectSchema(
     )
   )
     throw new Error("Required unique index missing: " + table);
-  if (table === "post_reposts" || table === "post_media") {
+  if (
+    table === "post_reposts" ||
+    table === "post_media" ||
+    table === "friendships"
+  ) {
     const required =
       table === "post_reposts"
         ? [["user_id"], ["post_id"]]
-        : [["post_id"], ["post_id", "position"]];
+        : table === "post_media"
+          ? [["post_id"], ["post_id", "position"]]
+          : [
+              ["requester_id", "status"],
+              ["recipient_id", "status"],
+            ];
     for (const columns of required) {
       if (
         !metadata.indexes?.some(

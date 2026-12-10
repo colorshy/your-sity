@@ -8,6 +8,8 @@ import type {
   Rows,
   Notification,
   Connection,
+  Friendship,
+  FriendOperation,
 } from "./types";
 import { draftLifetimeMs } from "./media-limits";
 import { rankForYou } from "../recommendations";
@@ -17,6 +19,12 @@ export const membershipId = (user: string, community: string) =>
     .update(JSON.stringify([user, community]))
     .digest("hex")
     .slice(0, 32);
+function friendshipId(left: string, right: string) {
+  const [first, second] = [left, right].sort();
+  return membershipId(first, second);
+}
+const activeFriendship = (row: Friendship) =>
+  row.status === "pending" || row.status === "accepted";
 type FeedPost = Post & { reposted_by?: string; reposted_at?: string };
 const repostEntry = (post: Post, repost: Rows["post_reposts"]): FeedPost => ({
   ...post,
@@ -704,6 +712,117 @@ export class CityService {
       } else if (!enabled && existing) await repo.delete(table, rid);
     });
   }
+  async friendship(uid: string) {
+    if (!this.repo.supportsFriendships) throw new AccessError();
+    await this.target(uid);
+    if ((await this.hiddenAuthors()).has(uid)) throw new AccessError();
+    const row = await this.repo.get(
+      "friendships",
+      friendshipId(this.actor.id, uid),
+    );
+    return row && activeFriendship(row) ? row : null;
+  }
+  async friends() {
+    if (!this.repo.supportsFriendships) throw new AccessError();
+    const resident = await this.resident();
+    const [outgoing, incoming, hidden] = await Promise.all([
+      this.allRows("friendships", [
+        { field: "requester_id", value: this.actor.id },
+        { field: "status", value: ["pending", "accepted"] },
+      ]),
+      this.allRows("friendships", [
+        { field: "recipient_id", value: this.actor.id },
+        { field: "status", value: ["pending", "accepted"] },
+      ]),
+      this.hiddenAuthors(),
+    ]);
+    const people = [
+      ...outgoing.map((row) => ({ row, uid: row.recipient_id })),
+      ...incoming.map((row) => ({ row, uid: row.requester_id })),
+    ].filter(({ uid }) => uid !== this.actor.id && !hidden.has(uid));
+    const profiles = await this.rowsByIds(
+      "profiles",
+      "user_id",
+      people.map(({ uid }) => uid),
+    );
+    const names = new Map(
+      profiles
+        .filter((p) => p.onboarded && p.city_id === resident.city_id)
+        .map((p) => [p.user_id, p.display_name]),
+    );
+    return people
+      .flatMap(({ row, uid }) => {
+        const name = names.get(uid);
+        return name === undefined ? [] : [{ row, uid, name }];
+      })
+      .sort(
+        (a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid),
+      );
+  }
+  async changeFriendship(
+    uid: string,
+    operation: FriendOperation,
+    requestId?: string,
+  ) {
+    if (!this.repo.supportsFriendships) throw new AccessError();
+    return this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor);
+      await svc.target(uid);
+      await svc.fenceParticipants([uid]);
+      if ((await svc.hiddenAuthors()).has(uid)) throw new AccessError();
+
+      const actor = this.actor.id;
+      const key = friendshipId(actor, uid);
+      const row = await repo.get("friendships", key);
+      if (
+        row &&
+        !(
+          (row.requester_id === actor && row.recipient_id === uid) ||
+          (row.requester_id === uid && row.recipient_id === actor)
+        )
+      )
+        throw new AccessError();
+
+      if (operation === "send") {
+        if (row && activeFriendship(row)) {
+          if (row.status === "pending" && row.requester_id === actor) return;
+          throw new AccessError();
+        }
+        const request_id = id();
+        const data = {
+          requester_id: actor,
+          recipient_id: uid,
+          request_id,
+          status: "pending" as const,
+        };
+        if (row) await repo.update("friendships", key, data);
+        else await repo.create("friendships", key, data);
+        await svc.notify(uid, "friend_request", request_id);
+        return;
+      }
+
+      const status =
+        operation === "cancel"
+          ? "cancelled"
+          : operation === "accept"
+            ? "accepted"
+            : operation === "decline"
+              ? "declined"
+              : null;
+      if (
+        !row ||
+        !status ||
+        row.request_id !== requestId ||
+        (operation === "cancel" ? row.requester_id : row.recipient_id) !== actor
+      )
+        throw new AccessError();
+      if (row.status === status) return;
+      if (row.status !== "pending") throw new AccessError();
+      await repo.update("friendships", key, { status });
+      if (status === "accepted")
+        await svc.notify(uid, "friend_accepted", row.request_id);
+    });
+  }
   async connection(uid: string, kind: Connection["kind"], enabled: boolean) {
     if (!["follow", "mute", "block"].includes(kind)) throw new AccessError();
     return this.repo.transaction(async (repo) => {
@@ -729,6 +848,11 @@ export class CityService {
         if (kind === "follow") await svc.notify(uid, "follow", rid);
       } else if (!enabled && existing) await repo.delete("connections", rid);
       if (enabled && kind === "block") {
+        if (repo.supportsFriendships) {
+          const key = friendshipId(this.actor.id, uid);
+          if (await repo.get("friendships", key))
+            await repo.delete("friendships", key);
+        }
         for (const [from, to] of [
           [this.actor.id, uid],
           [uid, this.actor.id],
