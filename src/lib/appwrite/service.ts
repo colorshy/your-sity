@@ -771,13 +771,9 @@ export class CityService {
   }
   async chat(uid: string, before?: number) {
     const peer = await this.messagePeer(uid);
-    const [{ dialog }, friendship] = await Promise.all([
-      this.dialogBetween(uid),
-      this.friendship(uid),
-    ]);
-    const canSend = friendship?.status === "accepted";
+    const { dialog } = await this.dialogBetween(uid);
+    const canSend = true;
     if (!dialog) {
-      if (!canSend) throw new AccessError();
       return { peer, canSend, messages: [], older: null, readThrough: null };
     }
     const latest = Math.max(dialog.left_sent, dialog.right_sent);
@@ -825,8 +821,8 @@ export class CityService {
       const svc = new CityService(repo, this.actor);
       await svc.messagePeer(uid);
       await svc.fenceParticipants([uid]);
-      if ((await svc.friendship(uid))?.status !== "accepted")
-        throw new AccessError();
+      // Messaging does not require friendship. messagePeer and the participant
+      // transaction fence enforce resident visibility and block restrictions.
       const { key, left, right, dialog } = await svc.dialogBetween(uid);
       const messageId = membershipId(
         this.actor.id,

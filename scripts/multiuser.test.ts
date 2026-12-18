@@ -665,13 +665,8 @@ test("relationship lists use visible profiles and only expose accepted friends o
 
 test("direct messages are private, idempotent and readable only by their participants", async () => {
   const { repo, alice, bob } = await setup();
-  await assert.rejects(
-    alice.sendMessage("bob", "Before friendship", "request-1"),
-  );
-  await assert.rejects(alice.chat("bob"));
   await alice.changeFriendship("bob", "send");
   const friendship = (await bob.friendship("alice"))!;
-  await assert.rejects(alice.sendMessage("bob", "Pending", "request-1"));
   await bob.changeFriendship("alice", "accept", friendship.request_id);
   await assert.rejects(alice.sendMessage("alice", "Self", "request-1"));
   await assert.rejects(alice.sendMessage("bob", " ".repeat(5), "request-1"));
@@ -706,7 +701,8 @@ test("direct messages are private, idempotent and readable only by their partici
     "third",
   ]);
   assert.deepEqual(await third.dialogs(), []);
-  await assert.rejects(third.chat("alice"));
+  assert.deepEqual((await third.chat("alice")).messages, []);
+  assert.deepEqual((await third.chat("bob")).messages, []);
   await assert.rejects(third.readMessages("alice", first.id));
   await assert.rejects(alice.readMessages("bob", first.id));
 
@@ -730,15 +726,51 @@ test("direct messages are private, idempotent and readable only by their partici
   );
 
   await alice.changeFriendship("bob", "remove", friendship.request_id);
-  assert.equal((await bob.chat("alice")).canSend, false);
-  await assert.rejects(bob.sendMessage("alice", "After removal", "request-3"));
+  assert.equal((await bob.chat("alice")).canSend, true);
+  await bob.sendMessage("alice", "After removal", "request-3");
+  assert.equal(
+    (await alice.chat("bob")).messages.at(-1)?.body,
+    "After removal",
+  );
   await bob.connection("alice", "block", true);
   await assert.rejects(alice.chat("bob"));
   await assert.rejects(bob.chat("alice"));
   await assert.rejects(alice.sendMessage("bob", "Blocked", "request-3"));
+  await assert.rejects(bob.sendMessage("alice", "Blocked", "request-4"));
   assert.deepEqual(await alice.dialogs(), []);
   assert.deepEqual(await bob.dialogs(), []);
   assert.deepEqual(await bob.notifications(), []);
+});
+
+test("messages can be exchanged without a friendship or follow", async () => {
+  const { repo, alice, bob } = await setup();
+  assert.equal(await alice.friendship("bob"), null);
+  assert.deepEqual(await alice.connections(), []);
+  assert.equal((await alice.chat("bob")).canSend, true);
+  assert.deepEqual((await alice.chat("bob")).messages, []);
+  await alice.sendMessage("bob", "Hello", "before-friendship");
+  await bob.sendMessage("alice", "Hello back", "reply");
+  await alice.changeFriendship("bob", "send");
+  const request = (await bob.friendship("alice"))!;
+  await alice.sendMessage("bob", "Pending", "pending-friendship");
+  await bob.changeFriendship("alice", "decline", request.request_id);
+  await bob.sendMessage("alice", "Declined", "after-decline");
+  assert.equal((await repo.list("messages")).length, 4);
+  assert.deepEqual(
+    (await alice.chat("bob")).messages.map((m) => m.body),
+    ["Hello", "Hello back", "Pending", "Declined"],
+  );
+  await assert.rejects(alice.sendMessage("missing", "Unknown", "unknown"));
+  await assert.rejects(alice.sendMessage("alice", "Self", "self"));
+  await repo.create("profiles", "outsider", {
+    user_id: "outsider",
+    display_name: "Outsider",
+    city_id: "other-city",
+    locale: "ru",
+    onboarded: true,
+  });
+  await assert.rejects(alice.chat("outsider"));
+  await assert.rejects(alice.sendMessage("outsider", "Outside", "outside"));
 });
 
 test("history pages keep a stable sequence when newer messages arrive", async () => {

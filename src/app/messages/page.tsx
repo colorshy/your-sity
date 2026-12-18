@@ -14,7 +14,13 @@ export default async function Page() {
   return (
     <Shell>
       <h1>{t("Жеке хабарлар", "Сообщения")}</h1>
-      <Link href="/friends">{t("Досыңызға жазу", "Написать другу")}</Link>
+      <p>
+        {t(
+          "Жаңа чат бастау үшін тұрғынның профилін ашыңыз.",
+          "Чтобы начать новый чат, откройте профиль жителя.",
+        )}
+      </p>
+      <Link href="/friends">{t("Достар", "Друзья")}</Link>
       {dialogs.length ? (
         <ul className="profile-people">
           {dialogs.map(({ uid, name, unread }) => (

@@ -464,11 +464,19 @@ schema supports these changes without a migration.
 ## MVP 5.6 — private messages
 
 The authenticated inbox and one-to-one chats use private Appwrite tables.
-Current friends can send text. Participants keep their read-only history if
-the friendship ends, and bilateral blocking hides the conversation. The
+Visible residents of the same city can send text without friendship or a
+follow. Removing or declining friendship does not disable messaging, while
+bilateral blocking hides the conversation. The
 message receipt advances explicitly through a displayed incoming message.
 Recipients receive content-free in-app notifications. The inbox and history
 refresh on navigation or reload.
 
 The additive migration plan is documented in BACKEND_REQUIREMENTS.md. Hosted
 schema changes, deployment and hosted acceptance remain pending.
+
+### MVP 5.6.1 — messaging without friendship
+
+The profile message link and server-side sending are available to visible,
+onboarded residents of the same city regardless of friendship or follow.
+Existing participant checks, rate limits and blocking remain in place.
+No schema migration is required.

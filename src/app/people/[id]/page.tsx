@@ -55,7 +55,7 @@ export default async function Page({
           source="profile"
         />
       )}
-      {service.repo.supportsMessages && friendship?.status === "accepted" && (
+      {service.repo.supportsMessages && (
         <Link href={"/messages/" + id}>
           {t("Хабар жазу", "Написать сообщение")}
         </Link>

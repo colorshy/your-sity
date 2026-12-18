@@ -673,7 +673,7 @@ test("friend requests persist across independent resident sessions (local Appwri
   }
 });
 
-test("friends exchange private messages with durable receipts (local Appwrite fixture)", async ({
+test("residents exchange private messages without friendship (local Appwrite fixture)", async ({
   browser,
   baseURL,
   viewport,
@@ -710,17 +710,12 @@ test("friends exchange private messages with durable receipts (local Appwrite fi
     await alice.goto("/messages");
     await expect(alice.getByText("Диалогов пока нет")).toBeVisible();
     await alice.goto("/messages/" + bobId);
-    await expect(alice.getByRole("heading", { name: "404" })).toBeVisible();
+    await expect(alice.getByText("Сообщений пока нет")).toBeVisible();
 
     await alice.goto("/people/" + bobId);
-    await alice.getByRole("button", { name: "Добавить в друзья" }).click();
-    await expect(alice.getByText("Заявка отправлена")).toBeVisible();
-    await bob.goto("/friends");
-    await bob.getByRole("button", { name: "Принять", exact: true }).click();
     await expect(
-      bob.getByRole("link", { name: "Написать сообщение" }),
+      alice.getByRole("button", { name: "Добавить в друзья" }),
     ).toBeVisible();
-    await alice.reload();
     await alice.getByRole("link", { name: "Написать сообщение" }).click();
     await alice
       .getByRole("textbox", { name: "Сообщение", exact: true })
