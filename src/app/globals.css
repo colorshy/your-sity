@@ -3720,9 +3720,29 @@ body > .topbar :focus-visible {
   overflow-wrap: anywhere;
 }
 
-.profile-counts dd {
-  margin: 0;
-  font-weight: 700;
+.profile-counts,
+.profile-people {
+  padding: 0;
+  list-style: none;
+}
+
+.profile-counts a {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+}
+
+.profile-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.profile-person .app-avatar {
+  flex-shrink: 0;
 }
 
 .feed-filter {

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ProfileLink } from "@/components/backend/profile-identity";
 import { notFound } from "next/navigation";
 import { appwriteConfig } from "@/lib/appwrite/config";
 import { requireResident } from "@/lib/auth";
@@ -45,6 +46,7 @@ export default async function Page({
   ];
   return (
     <Shell>
+      <Link href="/profile">{t("Профильге оралу", "Вернуться в профиль")}</Link>
       <h1>{t("Достар", "Друзья")}</h1>
       <Notice error={error} />
       {sections.map(({ key, title, entries }) => (
@@ -55,7 +57,7 @@ export default async function Page({
           )}
           {entries.map(({ row, uid, name }) => (
             <article key={row.id} className="post">
-              <Link href={"/people/" + uid}>{name}</Link>
+              <ProfileLink uid={uid} name={name} />
               <FriendshipControls
                 row={row}
                 actor={user.id}

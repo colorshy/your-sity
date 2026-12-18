@@ -16,10 +16,8 @@ export async function FriendshipControls({
 }) {
   const { t } = await translator();
   const outgoing = row?.requester_id === actor;
-  if (row?.status === "accepted")
-    return source === "profile" ? <p>{t("Достар", "В друзьях")}</p> : null;
-
   const labels = {
+    remove: t("Достардан өшіру", "Удалить из друзей"),
     send: t("Дос ретінде қосу", "Добавить в друзья"),
     cancel: t("Сұраудан бас тарту", "Отменить заявку"),
     accept: t("Қабылдау", "Принять"),
@@ -27,16 +25,20 @@ export async function FriendshipControls({
   };
   const operations: FriendOperation[] = !row
     ? ["send"]
-    : outgoing
-      ? ["cancel"]
-      : ["accept", "decline"];
+    : row.status === "accepted"
+      ? ["remove"]
+      : outgoing
+        ? ["cancel"]
+        : ["accept", "decline"];
   return (
     <div className="beta-actions">
       {row && source === "profile" && (
         <p>
-          {outgoing
-            ? t("Сұрау жіберілді", "Заявка отправлена")
-            : t("Сұрауға жауап беру", "Ответить на заявку")}
+          {row.status === "accepted"
+            ? t("Достар", "В друзьях")
+            : outgoing
+              ? t("Сұрау жіберілді", "Заявка отправлена")
+              : t("Сұрауға жауап беру", "Ответить на заявку")}
         </p>
       )}
       {operations.map((operation) => (

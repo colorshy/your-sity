@@ -299,11 +299,11 @@ test(
       await expect(bob).toHaveURL(aliceProfile);
       await bob.reload();
       await expect(
-        bob.locator(".profile-counts div").filter({ hasText: "Подписчики" }),
+        bob.locator(".profile-counts li").filter({ hasText: "Подписчики" }),
       ).toContainText("1");
       await bob.goto("/profile");
       await expect(
-        bob.locator(".profile-counts div").filter({ hasText: "Подписки" }),
+        bob.locator(".profile-counts li").filter({ hasText: "Подписки" }),
       ).toContainText("1");
       await alice.goto("/notifications");
       for (const event of [
@@ -325,7 +325,7 @@ test(
       ).toBeVisible();
       await bob.reload();
       await expect(
-        bob.locator(".profile-counts div").filter({ hasText: "Подписчики" }),
+        bob.locator(".profile-counts li").filter({ hasText: "Подписчики" }),
       ).toContainText("0");
       await bob.goto(postURL);
       await bob.getByRole("button", { name: "Отменить репост" }).click();
@@ -543,9 +543,34 @@ test("friend requests persist across independent resident sessions (local Appwri
     await account(alice, aliceEmail, "Friends Alice", "Test-password-123!");
     await account(bob, bobEmail, "Friends Bob", "Test-password-123!");
     await alice.goto("/profile");
-    await alice.getByRole("link", { name: "Друзья", exact: true }).click();
+    await alice.getByRole("link", { name: /^Друзья \d+$/ }).click();
     await expect(alice).toHaveURL(/\/friends$/);
 
+    await alice.goto(profile(bobEmail));
+    await button(alice, "Подписаться").click();
+    await expect(button(alice, "Отписаться")).toBeVisible();
+    await bob.goto("/profile");
+    await bob.getByRole("link", { name: /^Подписчики 1$/ }).click();
+    const follower = bob.getByRole("link", {
+      name: "Friends Alice",
+      exact: true,
+    });
+    await expect(follower).toHaveAttribute("href", profile(aliceEmail));
+    await expect(follower.locator(".app-avatar")).toHaveText("F");
+    await expect(button(bob, "Отписаться")).toHaveCount(0);
+    await alice.goto("/profile");
+    await alice.getByRole("link", { name: /^Подписки 1$/ }).click();
+    await expect(alice).toHaveURL(/\/connections\?view=following$/);
+    await alice.reload();
+    await expect(
+      alice.getByRole("link", { name: "Friends Bob", exact: true }),
+    ).toBeVisible();
+    await button(alice, "Отписаться").click();
+    await expect(alice.getByText("Подписок пока нет")).toBeVisible();
+    await alice.reload();
+    await expect(alice.getByText("Подписок пока нет")).toBeVisible();
+    await bob.reload();
+    await expect(bob.getByText("Подписчиков пока нет")).toBeVisible();
     await alice.goto(profile(bobEmail));
     await button(alice, "Добавить в друзья").click();
     await expect(alice.getByText("Заявка отправлена")).toBeVisible();
@@ -609,6 +634,29 @@ test("friend requests persist across independent resident sessions (local Appwri
 
     await bob.goto(profile(aliceEmail));
     await expect(bob.getByText("В друзьях", { exact: true })).toBeVisible();
+    await bob.getByRole("link", { name: /^Друзья 1$/ }).click();
+    await expect(
+      bob.getByRole("link", { name: "Friends Bob", exact: true }),
+    ).toBeVisible();
+    await expect(button(bob, "Удалить из друзей")).toHaveCount(0);
+    await bob.goto("/profile");
+    await bob.getByRole("link", { name: /^Друзья 1$/ }).click();
+    await button(bob, "Удалить из друзей").click();
+    await expect(
+      bob
+        .getByRole("region", { name: "Список друзей" })
+        .getByText("Пока пусто"),
+    ).toBeVisible();
+    await bob.reload();
+    await expect(
+      bob
+        .getByRole("region", { name: "Список друзей" })
+        .getByText("Пока пусто"),
+    ).toBeVisible();
+    await alice.goto("/profile");
+    await expect(alice.getByRole("link", { name: /^Друзья 0$/ })).toBeVisible();
+    await bob.goto(profile(aliceEmail));
+    await expect(button(bob, "Добавить в друзья")).toBeVisible();
     await button(bob, "Заблокировать").click();
     await expect(bob).toHaveURL(/\/profile$/);
     await alice.goto("/friends");

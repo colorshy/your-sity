@@ -452,3 +452,11 @@ Local SDK fixtures are not hosted Appwrite evidence. Hosted schema/permission ve
   [backend requirements](../BACKEND_REQUIREMENTS.md) for the separately
   approved migration and Preview acceptance steps. No hosted migration or
   acceptance was performed.
+
+## Social connection lists
+
+Profile counts open resident lists with initials and profile links. The
+signed-in resident can unfollow from their own following list and remove an
+accepted friend from a profile or their own Friends page. Incoming and
+outgoing requests remain private to participants. The existing Appwrite
+schema supports these changes without a migration.

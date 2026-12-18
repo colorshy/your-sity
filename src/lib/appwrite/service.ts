@@ -722,42 +722,62 @@ export class CityService {
     );
     return row && activeFriendship(row) ? row : null;
   }
-  async friends() {
-    if (!this.repo.supportsFriendships) throw new AccessError();
-    const resident = await this.resident();
-    const [outgoing, incoming, hidden] = await Promise.all([
-      this.allRows("friendships", [
-        { field: "requester_id", value: this.actor.id },
-        { field: "status", value: ["pending", "accepted"] },
-      ]),
-      this.allRows("friendships", [
-        { field: "recipient_id", value: this.actor.id },
-        { field: "status", value: ["pending", "accepted"] },
-      ]),
-      this.hiddenAuthors(),
-    ]);
-    const people = [
-      ...outgoing.map((row) => ({ row, uid: row.recipient_id })),
-      ...incoming.map((row) => ({ row, uid: row.requester_id })),
-    ].filter(({ uid }) => uid !== this.actor.id && !hidden.has(uid));
+  private async visiblePeople<T extends { uid: string }>(
+    entries: T[],
+    city: string,
+    hidden: Set<string>,
+  ) {
+    const visible = entries.filter(({ uid }) => !hidden.has(uid));
     const profiles = await this.rowsByIds(
       "profiles",
       "user_id",
-      people.map(({ uid }) => uid),
+      visible.map(({ uid }) => uid),
     );
     const names = new Map(
       profiles
-        .filter((p) => p.onboarded && p.city_id === resident.city_id)
+        .filter((p) => p.onboarded && p.city_id === city)
         .map((p) => [p.user_id, p.display_name]),
     );
-    return people
-      .flatMap(({ row, uid }) => {
-        const name = names.get(uid);
-        return name === undefined ? [] : [{ row, uid, name }];
+    return visible
+      .flatMap((entry) => {
+        const name = names.get(entry.uid);
+        return name === undefined ? [] : [{ ...entry, name }];
       })
       .sort(
         (a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid),
       );
+  }
+  private async relationshipViewer(uid: string) {
+    const [resident, hidden] = await Promise.all([
+      this.resident(),
+      this.hiddenAuthors(),
+    ]);
+    if (uid !== this.actor.id) await this.target(uid);
+    if (hidden.has(uid)) throw new AccessError();
+    return { city: resident.city_id, hidden };
+  }
+  async friends(uid = this.actor.id) {
+    if (!this.repo.supportsFriendships) throw new AccessError();
+    const { city, hidden } = await this.relationshipViewer(uid);
+    const status = uid === this.actor.id ? ["pending", "accepted"] : "accepted";
+    const [outgoing, incoming] = await Promise.all([
+      this.allRows("friendships", [
+        { field: "requester_id", value: uid },
+        { field: "status", value: status },
+      ]),
+      this.allRows("friendships", [
+        { field: "recipient_id", value: uid },
+        { field: "status", value: status },
+      ]),
+    ]);
+    return this.visiblePeople(
+      [
+        ...outgoing.map((row) => ({ row, uid: row.recipient_id })),
+        ...incoming.map((row) => ({ row, uid: row.requester_id })),
+      ],
+      city,
+      hidden,
+    );
   }
   async changeFriendship(
     uid: string,
@@ -798,6 +818,13 @@ export class CityService {
         if (row) await repo.update("friendships", key, data);
         else await repo.create("friendships", key, data);
         await svc.notify(uid, "friend_request", request_id);
+        return;
+      }
+
+      if (operation === "remove") {
+        if (!row || row.status !== "accepted" || row.request_id !== requestId)
+          throw new AccessError();
+        await repo.delete("friendships", key);
         return;
       }
 
@@ -1010,10 +1037,8 @@ export class CityService {
     const offset = pageOffset(page);
     return combined.sort(newestPost).slice(offset, offset + 21);
   }
-  async relationshipCounts(uid: string) {
-    if (uid !== this.actor.id) await this.target(uid);
-    const hidden = await this.hiddenAuthors();
-    if (hidden.has(uid)) throw new AccessError();
+  async followLists(uid: string) {
+    const { city, hidden } = await this.relationshipViewer(uid);
     const [following, followers] = await Promise.all([
       this.allRows("connections", [
         { field: "user_id", value: uid },
@@ -1024,14 +1049,21 @@ export class CityService {
         { field: "kind", value: "follow" },
       ]),
     ]);
+    const followingIds = new Set(following.map((row) => row.target_id));
+    const followerIds = new Set(followers.map((row) => row.user_id));
+    const people = await this.visiblePeople(
+      [...new Set([...followingIds, ...followerIds])].map((uid) => ({ uid })),
+      city,
+      hidden,
+    );
     return {
-      following: new Set(
-        following.map((c) => c.target_id).filter((id) => !hidden.has(id)),
-      ).size,
-      followers: new Set(
-        followers.map((c) => c.user_id).filter((id) => !hidden.has(id)),
-      ).size,
+      following: people.filter(({ uid }) => followingIds.has(uid)),
+      followers: people.filter(({ uid }) => followerIds.has(uid)),
     };
+  }
+  async relationshipCounts(uid: string) {
+    const { following, followers } = await this.followLists(uid);
+    return { following: following.length, followers: followers.length };
   }
   async savedPosts(page = 1) {
     await this.resident();

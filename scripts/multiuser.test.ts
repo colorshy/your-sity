@@ -622,3 +622,43 @@ test("blocking clears pending and accepted friendships and denies requests until
   assert.deepEqual(await alice.friends(), []);
   await assert.rejects(alice.friendship("bob"));
 });
+
+test("relationship lists use visible profiles and only expose accepted friends of other residents", async () => {
+  const { alice, bob, repo } = await setup();
+  await alice.connection("bob", "follow", true);
+  assert.deepEqual(await bob.followLists("bob"), {
+    following: [],
+    followers: [{ uid: "alice", name: "Alice" }],
+  });
+  await alice.changeFriendship("bob", "send");
+  assert.deepEqual(await bob.friends("alice"), []);
+  const request = (await bob.friendship("alice"))!;
+  await assert.rejects(
+    bob.changeFriendship("alice", "remove", request.request_id),
+  );
+  await bob.changeFriendship("alice", "accept", request.request_id);
+  assert.deepEqual(
+    (await bob.friends("alice")).map(({ uid }) => uid),
+    ["bob"],
+  );
+
+  const third = new CityService(repo, { id: "third", name: "Third" });
+  await repo.create("profiles", "third", {
+    user_id: "third",
+    display_name: "Third",
+    city_id: "shymkent",
+    locale: "ru",
+    onboarded: true,
+  });
+  await assert.rejects(
+    third.changeFriendship("alice", "remove", request.request_id),
+  );
+  await assert.rejects(alice.changeFriendship("bob", "remove", "stale"));
+  await alice.changeFriendship("bob", "remove", request.request_id);
+  assert.deepEqual(await bob.friends(), []);
+  assert.deepEqual(await alice.friends(), []);
+  assert.equal((await alice.followLists("alice")).following.length, 1);
+  await bob.connection("alice", "block", true);
+  await assert.rejects(alice.followLists("bob"));
+  await assert.rejects(alice.friends("bob"));
+});

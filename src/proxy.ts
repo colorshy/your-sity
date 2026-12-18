@@ -12,6 +12,7 @@ export const config = {
     "/saved",
     "/notifications",
     "/friends",
+    "/connections",
     "/people/:path*",
     "/moderation/:path*",
     "/communities/:path*",

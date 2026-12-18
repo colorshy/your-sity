@@ -23,13 +23,14 @@ export default async function Page({
   const { t } = await translator();
   const { page: requestedPage, error } = await searchParams;
   const page = pageNumber(requestedPage);
-  let profile, posts, counts, friendship;
+  let profile, posts, counts, friendship, friends;
   try {
-    [profile, posts, counts, friendship] = await Promise.all([
+    [profile, posts, counts, friendship, friends] = await Promise.all([
       service.target(id),
       service.authorPosts(id, page),
       service.relationshipCounts(id),
       service.repo.supportsFriendships ? service.friendship(id) : null,
+      service.repo.supportsFriendships ? service.friends(id) : null,
     ]);
   } catch (error) {
     if (error instanceof AccessError) notFound();
@@ -37,7 +38,12 @@ export default async function Page({
   }
   return (
     <Shell>
-      <ProfileIdentity name={profile.display_name} {...counts} />
+      <ProfileIdentity
+        name={profile.display_name}
+        {...counts}
+        subject={id}
+        friends={friends?.length}
+      />
       <p>{t("Шымкент тұрғыны", "Житель Шымкента")}</p>
       <Notice error={error} />
       {service.repo.supportsFriendships && (

@@ -19,13 +19,15 @@ export default async function Page({
   const { locale, t } = await translator();
   const params = await searchParams,
     page = pageNumber(params.page);
-  const [communities, members, city, posts, counts] = await Promise.all([
-    service.communities(),
-    service.memberships(),
-    service.repo.get("cities", profile.city_id),
-    service.ownPosts(page),
-    service.relationshipCounts(user.id),
-  ]);
+  const [communities, members, city, posts, counts, friendships] =
+    await Promise.all([
+      service.communities(),
+      service.memberships(),
+      service.repo.get("cities", profile.city_id),
+      service.ownPosts(page),
+      service.relationshipCounts(user.id),
+      service.repo.supportsFriendships ? service.friends() : null,
+    ]);
   const ids = members.map((m) => m.community_id);
   const connections = await service.connections();
   const connected = await service.authors(
@@ -33,14 +35,15 @@ export default async function Page({
   );
   return (
     <Shell>
-      <ProfileIdentity name={profile.display_name} {...counts} />
+      <ProfileIdentity
+        name={profile.display_name}
+        {...counts}
+        friends={
+          friendships?.filter(({ row }) => row.status === "accepted").length
+        }
+      />
       <p>{city?.[locale === "kk" ? "name_kk" : "name_ru"]}</p>
       <Notice {...params} />
-      {service.repo.supportsFriendships && (
-        <Link className="join" href="/friends">
-          {t("Достар", "Друзья")}
-        </Link>
-      )}
       {!user.emailVerification && (
         <form action={resendVerification}>
           <p>{t("Email мекенжайын растаңыз", "Подтвердите email")}</p>

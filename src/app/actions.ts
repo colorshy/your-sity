@@ -334,7 +334,11 @@ export async function postInteraction(form: FormData) {
   revalidatePath("/", "layout");
 }
 export async function accountConnection(form: FormData) {
-  await guardAction("write", (code) => "/profile?error=" + code);
+  const fromList = value(form, "source") === "following";
+  const path = fromList ? "/connections?view=following" : "/profile";
+  const errorPath = (code: string) =>
+    path + (fromList ? "&" : "?") + "error=" + code;
+  await guardAction("write", errorPath);
   const { service } = await requireResident();
   const uid = value(form, "target");
   if (!validId(uid)) redirect("/profile");
@@ -343,11 +347,13 @@ export async function accountConnection(form: FormData) {
   try {
     if (kind !== "follow" && kind !== "mute" && kind !== "block")
       throw new Error();
+    if (fromList && (kind !== "follow" || enabled)) throw new Error();
     await service.connection(uid, kind, enabled);
   } catch {
-    redirect("/profile?error=save");
+    redirect(errorPath("save"));
   }
   revalidatePath("/", "layout");
+  if (fromList) redirect(path);
   if (enabled && kind !== "follow") redirect("/profile");
 }
 export async function changeFriendship(form: FormData) {
@@ -366,7 +372,8 @@ export async function changeFriendship(form: FormData) {
       (operation !== "send" &&
         operation !== "accept" &&
         operation !== "decline" &&
-        operation !== "cancel") ||
+        operation !== "cancel" &&
+        operation !== "remove") ||
       (operation !== "send" && !validId(request))
     )
       throw new Error();

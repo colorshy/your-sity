@@ -56,7 +56,8 @@ export type Friendship = Base & {
   request_id: string;
   status: "pending" | "accepted" | "declined" | "cancelled";
 };
-export type FriendOperation = "send" | "accept" | "decline" | "cancel";
+export type FriendOperation =
+  "send" | "accept" | "decline" | "cancel" | "remove";
 export type Notification = Base & {
   recipient_id: string;
   actor_id: string;
