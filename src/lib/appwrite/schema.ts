@@ -64,6 +64,21 @@ export const fields: Record<Table, Record<string, string[]>> = {
     request_id: ["request_id"],
     status: ["status"],
   },
+  dialogs: {
+    left_id: ["left_id"],
+    right_id: ["right_id"],
+    left_sent: ["left_sent"],
+    right_sent: ["right_sent"],
+    left_read: ["left_read"],
+    right_read: ["right_read"],
+    last_message_at: ["last_message_at"],
+  },
+  messages: {
+    dialog_id: ["dialog_id"],
+    sender_id: ["sender_id"],
+    sequence: ["sequence"],
+    body: ["body"],
+  },
   post_media: {
     post_id: ["post_id"],
     file_id: ["file_id"],
@@ -82,10 +97,15 @@ export const uniqueFields: Partial<Record<Table, string[]>> = {
   post_media: ["file_id"],
   bookmarks: ["user_id", "post_id"],
   connections: ["user_id", "target_id", "kind"],
+  messages: ["dialog_id", "sequence"],
 };
 export const tables = Object.keys(fields) as Table[];
 export function tablesForProject(isolated: boolean) {
-  return isolated ? tables : tables.filter((table) => table !== "friendships");
+  return isolated
+    ? tables
+    : tables.filter(
+        (table) => !["friendships", "dialogs", "messages"].includes(table),
+      );
 }
 export type Column = {
   key: string;
@@ -182,7 +202,15 @@ export function inspectSchema(
       c.array ||
       (["onboarded", "is_read", "ready"].includes(field)
         ? c.type !== "boolean"
-        : ["position", "bytes"].includes(field)
+        : [
+              "position",
+              "bytes",
+              "sequence",
+              "left_sent",
+              "right_sent",
+              "left_read",
+              "right_read",
+            ].includes(field)
           ? c.type !== "integer"
           : ![
               "string",
@@ -217,6 +245,8 @@ export function inspectSchema(
         "connections",
         "notifications",
         "friendships",
+        "dialogs",
+        "messages",
       ].includes(table) &&
       !(
         table === "notifications" && ["post_id", "comment_id"].includes(field)
@@ -228,20 +258,22 @@ export function inspectSchema(
       );
     const capacity = stringCapacity(c);
     const minimum =
-      field === "body"
-        ? table === "posts"
-          ? 5000
-          : 2000
-        : field === "display_name"
-          ? 80
-          : field === "reason"
-            ? 1000
-            : field.endsWith("_id") || field === "social_version"
-              ? 36
-              : field === "kind" ||
-                  (table === "friendships" && field === "status")
-                ? 16
-                : 0;
+      field === "last_message_at"
+        ? 24
+        : field === "body"
+          ? table === "posts"
+            ? 5000
+            : 2000
+          : field === "display_name"
+            ? 80
+            : field === "reason"
+              ? 1000
+              : field.endsWith("_id") || field === "social_version"
+                ? 36
+                : field === "kind" ||
+                    (table === "friendships" && field === "status")
+                  ? 16
+                  : 0;
     if (minimum && capacity < minimum)
       throw new Error("Content column too short: " + table + "." + field);
     if (field === "status" && c.elements) {
@@ -280,17 +312,20 @@ export function inspectSchema(
   if (
     table === "post_reposts" ||
     table === "post_media" ||
-    table === "friendships"
+    table === "friendships" ||
+    table === "dialogs"
   ) {
     const required =
       table === "post_reposts"
         ? [["user_id"], ["post_id"]]
         : table === "post_media"
           ? [["post_id"], ["post_id", "position"]]
-          : [
-              ["requester_id", "status"],
-              ["recipient_id", "status"],
-            ];
+          : table === "dialogs"
+            ? [["left_id"], ["right_id"]]
+            : [
+                ["requester_id", "status"],
+                ["recipient_id", "status"],
+              ];
     for (const columns of required) {
       if (
         !metadata.indexes?.some(

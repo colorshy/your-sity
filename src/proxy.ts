@@ -13,6 +13,7 @@ export const config = {
     "/notifications",
     "/friends",
     "/connections",
+    "/messages/:path*",
     "/people/:path*",
     "/moderation/:path*",
     "/communities/:path*",

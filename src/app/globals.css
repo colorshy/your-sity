@@ -3592,7 +3592,8 @@ body > .topbar :focus-visible {
     width: 19px;
   }
   .app-bottom .app-nav span {
-    white-space: nowrap;
+    text-align: center;
+    overflow-wrap: anywhere;
     font-size: 9px;
   }
 }
@@ -3773,4 +3774,28 @@ body > .topbar :focus-visible {
 .beta-comment:target {
   outline: 2px solid currentColor;
   scroll-margin-top: 5rem;
+}
+
+.private-chat {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.private-chat > li {
+  justify-self: start;
+  min-width: 0;
+  max-width: 90%;
+  overflow-wrap: anywhere;
+}
+
+.private-chat > li[data-own="true"] {
+  justify-self: end;
+  background: var(--green-soft, #eef5ef);
+}
+
+.private-chat > li p {
+  margin-block: 0 0.25rem;
+  white-space: pre-wrap;
 }

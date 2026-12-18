@@ -58,6 +58,21 @@ export type Friendship = Base & {
 };
 export type FriendOperation =
   "send" | "accept" | "decline" | "cancel" | "remove";
+export type Dialog = Base & {
+  left_id: string;
+  right_id: string;
+  left_sent: number;
+  right_sent: number;
+  left_read: number;
+  right_read: number;
+  last_message_at: string;
+};
+export type Message = Base & {
+  dialog_id: string;
+  sender_id: string;
+  sequence: number;
+  body: string;
+};
 export type Notification = Base & {
   recipient_id: string;
   actor_id: string;
@@ -68,7 +83,8 @@ export type Notification = Base & {
     | "follow"
     | "repost"
     | "friend_request"
-    | "friend_accepted";
+    | "friend_accepted"
+    | "direct_message";
   post_id?: string | null;
   comment_id?: string | null;
   is_read: boolean;
@@ -88,12 +104,18 @@ export type Rows = {
   comments: Comment;
   reports: Report;
   friendships: Friendship;
+  dialogs: Dialog;
+  messages: Message;
 };
 export type Table = keyof Rows;
-export type Filter = { field: string; value: string | string[] | boolean };
+export type Filter = {
+  field: string;
+  value: string | string[] | number | number[] | boolean;
+};
 export type Page = { limit?: number; offset?: number; desc?: boolean };
 export interface Repository {
   readonly supportsFriendships?: boolean;
+  readonly supportsMessages?: boolean;
   get<K extends Table>(table: K, id: string): Promise<Rows[K] | null>;
   list<K extends Table>(
     table: K,

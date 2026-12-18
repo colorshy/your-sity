@@ -672,3 +672,100 @@ test("friend requests persist across independent resident sessions (local Appwri
     await Promise.all([a.close(), b.close()]);
   }
 });
+
+test("friends exchange private messages with durable receipts (local Appwrite fixture)", async ({
+  browser,
+  baseURL,
+  viewport,
+  isMobile,
+  hasTouch,
+  userAgent,
+}) => {
+  test.skip(live, "Local fixture only");
+  test.setTimeout(120000);
+  const options = {
+    baseURL,
+    viewport: viewport ?? undefined,
+    isMobile,
+    hasTouch,
+    userAgent,
+  };
+  const a = await browser.newContext(options);
+  const b = await browser.newContext(options);
+  const alice = await a.newPage();
+  const bob = await b.newPage();
+  const token = randomUUID().slice(0, 8);
+  const aliceEmail = `messages-a-${token}@example.test`;
+  const bobEmail = `messages-b-${token}@example.test`;
+  const id = (email: string) =>
+    createHash("sha256").update(email).digest("hex").slice(0, 32);
+  const aliceId = id(aliceEmail),
+    bobId = id(bobEmail);
+  const message = "Личное сообщение " + token;
+  try {
+    await alice.goto("/messages/" + bobId);
+    await expect(alice).toHaveURL(/\/sign-in$/);
+    await account(alice, aliceEmail, "Chat Alice", "Test-password-123!");
+    await account(bob, bobEmail, "Chat Bob", "Test-password-123!");
+    await alice.goto("/messages");
+    await expect(alice.getByText("Диалогов пока нет")).toBeVisible();
+    await alice.goto("/messages/" + bobId);
+    await expect(alice.getByRole("heading", { name: "404" })).toBeVisible();
+
+    await alice.goto("/people/" + bobId);
+    await alice.getByRole("button", { name: "Добавить в друзья" }).click();
+    await expect(alice.getByText("Заявка отправлена")).toBeVisible();
+    await bob.goto("/friends");
+    await bob.getByRole("button", { name: "Принять", exact: true }).click();
+    await expect(
+      bob.getByRole("link", { name: "Написать сообщение" }),
+    ).toBeVisible();
+    await alice.reload();
+    await alice.getByRole("link", { name: "Написать сообщение" }).click();
+    await alice
+      .getByRole("textbox", { name: "Сообщение", exact: true })
+      .fill(message);
+    await alice.getByRole("button", { name: "Отправить", exact: true }).click();
+    await expect(alice.getByText(message, { exact: true })).toBeVisible();
+    await expect(alice.getByText(/Отправлено$/)).toBeVisible();
+    await alice.reload();
+    await expect(alice.getByText(message, { exact: true })).toHaveCount(1);
+
+    await bob.goto("/messages");
+    await expect(
+      bob.getByRole("link", { name: /Chat Alice.*Новое сообщение/ }),
+    ).toBeVisible();
+    await bob.goto("/notifications");
+    const notice = bob
+      .locator("[data-notification-id]")
+      .filter({ hasText: "Отправил личное сообщение" });
+    await expect(notice).toHaveCount(1);
+    await expect(notice).not.toContainText(message);
+    await notice.getByRole("link", { name: "Открыть чат" }).click();
+    await expect(bob.getByText(message, { exact: true })).toBeVisible();
+    await bob
+      .getByRole("button", { name: "Отметить прочитанным", exact: true })
+      .click();
+    await expect(
+      bob.getByRole("form", { name: "Статус прочтения" }),
+    ).toHaveCount(0);
+    await alice.reload();
+    await expect(alice.getByText(/Прочитано$/)).toBeVisible();
+    expect(
+      await alice.locator("body").evaluate((body) => body.scrollWidth),
+    ).toBeLessThanOrEqual(viewport!.width);
+
+    await bob.goto("/people/" + aliceId);
+    await bob
+      .getByRole("button", { name: "Заблокировать", exact: true })
+      .click();
+    await expect(bob).toHaveURL(/\/profile$/);
+    await alice.reload();
+    await expect(alice.getByRole("heading", { name: "404" })).toBeVisible();
+    await expect(alice.getByText(message, { exact: true })).toHaveCount(0);
+    await alice.goto("/messages");
+    await expect(alice.getByText("Диалогов пока нет")).toBeVisible();
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+  }
+});

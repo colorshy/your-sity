@@ -460,3 +460,15 @@ signed-in resident can unfollow from their own following list and remove an
 accepted friend from a profile or their own Friends page. Incoming and
 outgoing requests remain private to participants. The existing Appwrite
 schema supports these changes without a migration.
+
+## MVP 5.6 — private messages
+
+The authenticated inbox and one-to-one chats use private Appwrite tables.
+Current friends can send text. Participants keep their read-only history if
+the friendship ends, and bilateral blocking hides the conversation. The
+message receipt advances explicitly through a displayed incoming message.
+Recipients receive content-free in-app notifications. The inbox and history
+refresh on navigation or reload.
+
+The additive migration plan is documented in BACKEND_REQUIREMENTS.md. Hosted
+schema changes, deployment and hosted acceptance remain pending.

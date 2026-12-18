@@ -11,6 +11,9 @@ export class Memory implements Repository {
   get supportsFriendships() {
     return true;
   }
+  get supportsMessages() {
+    return true;
+  }
   rows = new Map<string, Base & Record<string, unknown>>();
   async get<K extends Table>(table: K, id: string) {
     return (this.rows.get(table + ":" + id) as Rows[K]) ?? null;
@@ -26,7 +29,7 @@ export class Memory implements Repository {
       .filter((r) =>
         filters.every((f) =>
           Array.isArray(f.value)
-            ? f.value.includes(String(r[f.field]))
+            ? f.value.some((value) => value === r[f.field])
             : r[f.field] === f.value,
         ),
       );

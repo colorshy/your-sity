@@ -662,3 +662,105 @@ test("relationship lists use visible profiles and only expose accepted friends o
   await assert.rejects(alice.followLists("bob"));
   await assert.rejects(alice.friends("bob"));
 });
+
+test("direct messages are private, idempotent and readable only by their participants", async () => {
+  const { repo, alice, bob } = await setup();
+  await assert.rejects(
+    alice.sendMessage("bob", "Before friendship", "request-1"),
+  );
+  await assert.rejects(alice.chat("bob"));
+  await alice.changeFriendship("bob", "send");
+  const friendship = (await bob.friendship("alice"))!;
+  await assert.rejects(alice.sendMessage("bob", "Pending", "request-1"));
+  await bob.changeFriendship("alice", "accept", friendship.request_id);
+  await assert.rejects(alice.sendMessage("alice", "Self", "request-1"));
+  await assert.rejects(alice.sendMessage("bob", " ".repeat(5), "request-1"));
+  await assert.rejects(alice.sendMessage("bob", "x".repeat(2001), "request-1"));
+  await alice.sendMessage("bob", "Private first message", "request-1");
+  await alice.sendMessage("bob", "Private first message", "request-1");
+  await assert.rejects(alice.sendMessage("bob", "Changed retry", "request-1"));
+  const history = (await bob.chat("alice")).messages;
+  assert.equal(history.length, 1);
+  assert.equal((await repo.list("messages")).length, 1);
+  const [first] = history;
+  assert.equal(first.body, "Private first message");
+  assert.equal((await alice.chat("bob")).messages[0].read, false);
+  const notifications = (await bob.notifications()).filter(
+    (n) => n.kind === "direct_message",
+  );
+  assert.equal(notifications.length, 1);
+  assert.equal(JSON.stringify(notifications).includes(first.body), false);
+  assert.ok(
+    (await alice.notifications()).every((n) => n.kind !== "direct_message"),
+  );
+  assert.equal((await bob.dialogs())[0].unread, true);
+
+  await repo.create("profiles", "third", {
+    user_id: "third",
+    display_name: "Third",
+    city_id: "shymkent",
+    locale: "ru",
+    onboarded: true,
+  });
+  const third = new CityService(repo, { id: "third", name: "Third" }, [
+    "third",
+  ]);
+  assert.deepEqual(await third.dialogs(), []);
+  await assert.rejects(third.chat("alice"));
+  await assert.rejects(third.readMessages("alice", first.id));
+  await assert.rejects(alice.readMessages("bob", first.id));
+
+  await alice.sendMessage("bob", "Unseen second", "request-2");
+  await bob.readMessages("alice", first.id);
+  assert.deepEqual(
+    (await alice.chat("bob")).messages.map((row) => row.read),
+    [true, false],
+  );
+  assert.equal((await bob.dialogs())[0].unread, true);
+  const reloaded = new CityService(repo, { id: "bob", name: "Bob" });
+  await reloaded.readMessages(
+    "alice",
+    (await reloaded.chat("alice")).readThrough!,
+  );
+  await reloaded.readMessages("alice", first.id);
+  assert.equal((await bob.dialogs())[0].unread, false);
+  assert.deepEqual(
+    (await alice.chat("bob")).messages.map((row) => row.read),
+    [true, true],
+  );
+
+  await alice.changeFriendship("bob", "remove", friendship.request_id);
+  assert.equal((await bob.chat("alice")).canSend, false);
+  await assert.rejects(bob.sendMessage("alice", "After removal", "request-3"));
+  await bob.connection("alice", "block", true);
+  await assert.rejects(alice.chat("bob"));
+  await assert.rejects(bob.chat("alice"));
+  await assert.rejects(alice.sendMessage("bob", "Blocked", "request-3"));
+  assert.deepEqual(await alice.dialogs(), []);
+  assert.deepEqual(await bob.dialogs(), []);
+  assert.deepEqual(await bob.notifications(), []);
+});
+
+test("history pages keep a stable sequence when newer messages arrive", async () => {
+  const { alice, bob } = await setup();
+  await alice.changeFriendship("bob", "send");
+  await bob.changeFriendship(
+    "alice",
+    "accept",
+    (await bob.friendship("alice"))!.request_id,
+  );
+  for (let i = 1; i <= 23; i++)
+    await alice.sendMessage("bob", "Message " + i, "request-" + i);
+  const latest = await bob.chat("alice");
+  assert.equal(latest.older, 4);
+  assert.deepEqual(
+    latest.messages.map((m) => m.sequence),
+    Array.from({ length: 20 }, (_, i) => i + 4),
+  );
+  await bob.sendMessage("alice", "New reply", "reply");
+  assert.deepEqual(
+    (await bob.chat("alice", latest.older!)).messages.map((m) => m.sequence),
+    [1, 2, 3],
+  );
+  assert.equal((await bob.dialogs())[0].unread, true);
+});

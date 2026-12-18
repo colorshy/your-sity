@@ -181,6 +181,33 @@ export const definitions: Record<Table, Definition> = {
       index("yc_friends_recipient", ["recipient_id", "status"]),
     ],
   },
+  dialogs: {
+    columns: [
+      string("left_id"),
+      string("right_id"),
+      ...["left_sent", "right_sent", "left_read", "right_read"].map((key) => ({
+        key,
+        type: "integer",
+        required: true,
+      })),
+      string("last_message_at", 24),
+    ],
+    indexes: [
+      index("yc_dialogs_left", ["left_id"]),
+      index("yc_dialogs_right", ["right_id"]),
+    ],
+  },
+  messages: {
+    columns: [
+      string("dialog_id"),
+      string("sender_id"),
+      { key: "sequence", type: "integer", required: true },
+      string("body", 2000),
+    ],
+    indexes: [
+      index("yc_message_sequence", ["dialog_id", "sequence"], "unique"),
+    ],
+  },
   post_reposts: {
     columns: mvp5Columns.post_reposts,
     indexes: mvp5Indexes.post_reposts.map((i) => ({

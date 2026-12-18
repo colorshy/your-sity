@@ -25,7 +25,11 @@ export async function Shell({ children }: { children: React.ReactNode }) {
         <Link className="brand" href="/">
           your city.
         </Link>
-        <AppNav locale={locale} moderator={context?.service.isModerator()} />
+        <AppNav
+          locale={locale}
+          moderator={context?.service.isModerator()}
+          messages={onboarded && context?.service.repo.supportsMessages}
+        />
         <Link className="app-create" href="/create">
           {t("Жазба жасау", "Создать публикацию")}
         </Link>
@@ -77,7 +81,10 @@ export async function Shell({ children }: { children: React.ReactNode }) {
         <p>{t("Шымкент, Қазақстан", "Шымкент, Казахстан")}</p>
       </aside>
       <div className="app-bottom">
-        <AppNav locale={locale} moderator={false} />
+        <AppNav
+          locale={locale}
+          messages={onboarded && context?.service.repo.supportsMessages}
+        />
       </div>
     </div>
   );

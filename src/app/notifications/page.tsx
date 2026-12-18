@@ -43,6 +43,7 @@ export default async function Page({
     authors.map((author) => [author.id, author.display_name]),
   );
   const descriptions = {
+    direct_message: t("Жеке хабар жіберді", "Отправил личное сообщение"),
     like: t("Жазбаңызды ұнатты", "Отметил вашу публикацию"),
     follow: t("Сізге жазылды", "Подписался на вас"),
     reply: t("Пікіріңізге жауап берді", "Ответил на ваш комментарий"),
@@ -70,6 +71,11 @@ export default async function Page({
             <p>{descriptions[n.kind]}</p>
             {(n.kind === "friend_request" || n.kind === "friend_accepted") && (
               <Link href="/friends">{t("Достар", "Друзья")}</Link>
+            )}
+            {n.kind === "direct_message" && service.repo.supportsMessages && (
+              <Link href={"/messages/" + n.actor_id}>
+                {t("Чатты ашу", "Открыть чат")}
+              </Link>
             )}
             {n.post_id && (
               <Link

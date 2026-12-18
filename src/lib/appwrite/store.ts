@@ -7,12 +7,20 @@ export class AppwriteRepository implements Repository {
   constructor(
     private db: TablesDB,
     private databaseId: string,
-    private schemas: Record<Exclude<Table, "friendships">, Schema> &
-      Partial<Record<"friendships", Schema>>,
+    private schemas: Record<
+      Exclude<Table, "friendships" | "dialogs" | "messages">,
+      Schema
+    > &
+      Partial<Record<"friendships" | "dialogs" | "messages", Schema>>,
     private transactionId?: string,
   ) {}
   get supportsFriendships() {
     return Boolean(this.schemas.friendships);
+  }
+  get supportsMessages() {
+    return Boolean(
+      this.schemas.dialogs && this.schemas.messages && this.supportsFriendships,
+    );
   }
   private schema(table: Table) {
     const schema = this.schemas[table];

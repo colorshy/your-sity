@@ -9,6 +9,7 @@ import type {
   Notification,
   Connection,
   Friendship,
+  Dialog,
   FriendOperation,
 } from "./types";
 import { draftLifetimeMs } from "./media-limits";
@@ -710,6 +711,186 @@ export class CityService {
         await repo.create(table, rid, { user_id: this.actor.id, post_id: pid });
         if (kind === "like") await svc.notify(p.author_id, "like", rid, pid);
       } else if (!enabled && existing) await repo.delete(table, rid);
+    });
+  }
+  private async messagePeer(uid: string) {
+    if (!this.repo.supportsMessages) throw new AccessError();
+    const peer = await this.target(uid);
+    if ((await this.hiddenAuthors()).has(uid)) throw new AccessError();
+    return peer;
+  }
+  private async dialogBetween(uid: string) {
+    const [left, right] = [this.actor.id, uid].sort();
+    const key = friendshipId(left, right);
+    const dialog = await this.repo.get("dialogs", key);
+    if (dialog && (dialog.left_id !== left || dialog.right_id !== right))
+      throw new AccessError();
+    return { key, left, right, dialog };
+  }
+  private dialogReceipts(dialog: Dialog) {
+    return dialog.left_id === this.actor.id
+      ? {
+          mine: dialog.left_read,
+          peer: dialog.right_read,
+          incoming: dialog.right_sent,
+        }
+      : {
+          mine: dialog.right_read,
+          peer: dialog.left_read,
+          incoming: dialog.left_sent,
+        };
+  }
+  async dialogs() {
+    if (!this.repo.supportsMessages) throw new AccessError();
+    const actor = this.actor.id;
+    const [left, right, hidden, resident] = await Promise.all([
+      this.allRows("dialogs", [{ field: "left_id", value: actor }]),
+      this.allRows("dialogs", [{ field: "right_id", value: actor }]),
+      this.hiddenAuthors(),
+      this.resident(),
+    ]);
+    const people = await this.visiblePeople(
+      [
+        ...left.map((dialog) => ({ uid: dialog.right_id, dialog })),
+        ...right.map((dialog) => ({ uid: dialog.left_id, dialog })),
+      ],
+      resident.city_id,
+      hidden,
+    );
+    return people
+      .map(({ uid, name, dialog }) => {
+        const { mine, incoming } = this.dialogReceipts(dialog);
+        return {
+          uid,
+          name,
+          at: dialog.last_message_at,
+          unread: incoming > mine,
+        };
+      })
+      .sort((a, b) => b.at.localeCompare(a.at) || a.uid.localeCompare(b.uid));
+  }
+  async chat(uid: string, before?: number) {
+    const peer = await this.messagePeer(uid);
+    const [{ dialog }, friendship] = await Promise.all([
+      this.dialogBetween(uid),
+      this.friendship(uid),
+    ]);
+    const canSend = friendship?.status === "accepted";
+    if (!dialog) {
+      if (!canSend) throw new AccessError();
+      return { peer, canSend, messages: [], older: null, readThrough: null };
+    }
+    const latest = Math.max(dialog.left_sent, dialog.right_sent);
+    const end = before === undefined ? latest : Math.min(latest, before - 1);
+    const start = Math.max(1, end - 19);
+    const sequence = Array.from(
+      { length: Math.max(0, end - start + 1) },
+      (_, index) => start + index,
+    );
+    const history = sequence.length
+      ? await this.repo.list(
+          "messages",
+          [
+            { field: "dialog_id", value: dialog.id },
+            { field: "sequence", value: sequence },
+          ],
+          { limit: sequence.length },
+        )
+      : [];
+    const receipts = this.dialogReceipts(dialog);
+    const messages = history
+      .sort((a, b) => a.sequence - b.sequence)
+      .map((row) => ({
+        ...row,
+        mine: row.sender_id === this.actor.id,
+        read:
+          row.sequence <=
+          (row.sender_id === this.actor.id ? receipts.peer : receipts.mine),
+      }));
+    const readThrough =
+      messages.findLast((row) => !row.mine && !row.read)?.id ?? null;
+    return {
+      peer,
+      canSend,
+      messages,
+      older: start > 1 ? start : null,
+      readThrough,
+    };
+  }
+  async sendMessage(uid: string, body: string, requestId: string) {
+    if (!this.repo.supportsMessages || !validId(requestId))
+      throw new AccessError();
+    const content = text(body, 1, 2000);
+    await this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor);
+      await svc.messagePeer(uid);
+      await svc.fenceParticipants([uid]);
+      if ((await svc.friendship(uid))?.status !== "accepted")
+        throw new AccessError();
+      const { key, left, right, dialog } = await svc.dialogBetween(uid);
+      const messageId = membershipId(
+        this.actor.id,
+        JSON.stringify([key, requestId]),
+      );
+      const existing = await repo.get("messages", messageId);
+      if (existing) {
+        if (
+          existing.dialog_id !== key ||
+          existing.sender_id !== this.actor.id ||
+          existing.body !== content
+        )
+          throw new AccessError();
+        return;
+      }
+
+      const sequence =
+        1 + Math.max(dialog?.left_sent ?? 0, dialog?.right_sent ?? 0);
+      if (!Number.isSafeInteger(sequence)) throw new AccessError();
+      const sent =
+        this.actor.id === left
+          ? { left_sent: sequence }
+          : { right_sent: sequence };
+      const data = { ...sent, last_message_at: new Date().toISOString() };
+      if (dialog) await repo.update("dialogs", key, data);
+      else
+        await repo.create("dialogs", key, {
+          left_id: left,
+          right_id: right,
+          left_sent: 0,
+          right_sent: 0,
+          left_read: 0,
+          right_read: 0,
+          ...data,
+        });
+      await repo.create("messages", messageId, {
+        dialog_id: key,
+        sender_id: this.actor.id,
+        sequence,
+        body: content,
+      });
+      await svc.notify(uid, "direct_message", messageId);
+    });
+  }
+  async readMessages(uid: string, through: string) {
+    if (!this.repo.supportsMessages || !validId(through))
+      throw new AccessError();
+    await this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor);
+      await svc.messagePeer(uid);
+      await svc.fenceParticipants([uid]);
+      const { dialog } = await svc.dialogBetween(uid);
+      const message = await repo.get("messages", through);
+      if (
+        !dialog ||
+        !message ||
+        message.dialog_id !== dialog.id ||
+        message.sender_id !== uid
+      )
+        throw new AccessError();
+      if (message.sequence <= svc.dialogReceipts(dialog).mine) return;
+      const field =
+        this.actor.id === dialog.left_id ? "left_read" : "right_read";
+      await repo.update("dialogs", dialog.id, { [field]: message.sequence });
     });
   }
   async friendship(uid: string) {

@@ -169,3 +169,33 @@ Check `/api/ready` on the immutable isolated Preview and verify two authorized
 test accounts, notification delivery, refresh persistence, concurrent requests
 and block behavior against real Appwrite. Local fixture results cover the app
 and SDK contract, while hosted permission and transaction checks remain separate.
+
+## MVP 5.6 — private messages migration plan
+
+Target only the isolated Frankfurt project `6ab4b121002386b3d769` and database
+`your_city_db`. Obtain approval before applying. On a complete MVP 5.5 database,
+the bootstrap dry-run must return only `create-table:dialogs` and
+`create-table:messages`. The shared project schema and existing rows require no
+changes or backfill.
+
+| Table      | Required scalar columns (no defaults)                                                                                                             | Indexes                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `dialogs`  | `left_id`, `right_id` as strings (36), `left_sent`, `right_sent`, `left_read`, `right_read` as integers, `last_message_at` as ISO UTC string (24) | `yc_dialogs_left` (`left_id`), `yc_dialogs_right` (`right_id`) |
+| `messages` | `dialog_id`, `sender_id` as strings (36), `sequence` as integer, `body` as string (2000)                                                          | Unique `yc_message_sequence` (`dialog_id`, `sequence`)         |
+
+Both tables are enabled with empty permissions and row security off. The
+service derives the dialog row ID from the sorted participants. It derives
+message row IDs from sender, dialog and the form request ID for idempotent
+retries. It updates the dialog, message and content-free `direct_message`
+notification in one Appwrite transaction. The current notifications schema
+already accommodates that kind. Runtime requires both tables for the isolated
+deployment. The shared runtime excludes them.
+
+For the authorized operator, use `npm run mvp5:bootstrap -- --snapshot <lab.json>`
+to verify the plan offline, or `npm run mvp5:bootstrap` to inspect the authorized
+isolated project. Only after approval and an exact two-operation plan, the
+operator can apply via `npm run mvp5:bootstrap -- --isolated --apply`. Wait for
+the columns and indexes to become available, then require an empty dry-run and
+verify `/api/ready` on the isolated protected Preview. Verify that direct
+Appwrite access denies both anonymous and ordinary sessions and test real
+transactions with authorized disposable accounts.

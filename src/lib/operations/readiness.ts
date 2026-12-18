@@ -22,6 +22,24 @@ export async function verifyBackend(repo: Repository) {
   const probe = "launch-readiness-probe";
   // Read-only query/index verification. No fake accounts, content, or transactions are created.
   await Promise.all([
+    ...(repo.supportsMessages
+      ? [
+          repo.list("dialogs", [{ field: "left_id", value: probe }], {
+            limit: 1,
+          }),
+          repo.list("dialogs", [{ field: "right_id", value: probe }], {
+            limit: 1,
+          }),
+          repo.list(
+            "messages",
+            [
+              { field: "dialog_id", value: probe },
+              { field: "sequence", value: [1, 2] },
+            ],
+            { limit: 2 },
+          ),
+        ]
+      : []),
     ...(repo.supportsFriendships
       ? ["requester_id", "recipient_id"].map((field) =>
           repo.list(

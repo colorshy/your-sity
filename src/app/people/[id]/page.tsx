@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { appwriteConfig } from "@/lib/appwrite/config";
 import { requireResident } from "@/lib/auth";
@@ -53,6 +54,11 @@ export default async function Page({
           target={id}
           source="profile"
         />
+      )}
+      {service.repo.supportsMessages && friendship?.status === "accepted" && (
+        <Link href={"/messages/" + id}>
+          {t("Хабар жазу", "Написать сообщение")}
+        </Link>
       )}
       <AccountConnections service={service} targetId={id} />
       <h2>{t("Жазбалар мен репосттар", "Публикации и репосты")}</h2>

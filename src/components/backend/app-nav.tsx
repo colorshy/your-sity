@@ -9,6 +9,7 @@ import {
   Bookmark,
   UserRound,
   Shield,
+  MessageCircle,
 } from "lucide-react";
 const items = [
   { href: "/feed", kk: "Лента", ru: "Лента", Icon: Home },
@@ -21,17 +22,36 @@ const items = [
 export function AppNav({
   locale,
   moderator = false,
+  messages = false,
 }: {
   locale: string;
   moderator?: boolean;
+  messages?: boolean;
 }) {
   const path = usePathname();
-  const links = moderator
-    ? [
-        ...items,
-        { href: "/moderation", kk: "Модерация", ru: "Модерация", Icon: Shield },
-      ]
-    : items;
+  const links = [
+    ...items,
+    ...(messages
+      ? [
+          {
+            href: "/messages",
+            kk: "Жеке хабарлар",
+            ru: "Сообщения",
+            Icon: MessageCircle,
+          },
+        ]
+      : []),
+    ...(moderator
+      ? [
+          {
+            href: "/moderation",
+            kk: "Модерация",
+            ru: "Модерация",
+            Icon: Shield,
+          },
+        ]
+      : []),
+  ];
   return (
     <nav
       className="app-nav"

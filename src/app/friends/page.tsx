@@ -58,6 +58,13 @@ export default async function Page({
           {entries.map(({ row, uid, name }) => (
             <article key={row.id} className="post">
               <ProfileLink uid={uid} name={name} />
+              {row.status === "accepted" && service.repo.supportsMessages && (
+                <div>
+                  <Link href={"/messages/" + uid}>
+                    {t("Хабар жазу", "Написать сообщение")}
+                  </Link>
+                </div>
+              )}
               <FriendshipControls
                 row={row}
                 actor={user.id}
