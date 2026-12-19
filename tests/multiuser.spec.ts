@@ -717,9 +717,25 @@ test("residents exchange private messages without friendship (local Appwrite fix
       alice.getByRole("button", { name: "Добавить в друзья" }),
     ).toBeVisible();
     await alice.getByRole("link", { name: "Написать сообщение" }).click();
-    await alice
-      .getByRole("textbox", { name: "Сообщение", exact: true })
-      .fill(message);
+    const composer = alice.getByRole("textbox", {
+      name: "Сообщение",
+      exact: true,
+    });
+    await composer.fill("   ");
+    const request = alice
+      .locator("form")
+      .filter({ has: composer })
+      .locator('[name="request"]');
+    const requestId = await request.inputValue();
+    await alice.getByRole("button", { name: "Отправить", exact: true }).click();
+    await expect(
+      alice
+        .getByRole("alert")
+        .filter({ hasText: "Не удалось отправить сообщение" }),
+    ).toBeVisible();
+    await expect(composer).toHaveValue("   ");
+    await expect(request).toHaveValue(requestId);
+    await composer.fill(message);
     await alice.getByRole("button", { name: "Отправить", exact: true }).click();
     await expect(alice.getByText(message, { exact: true })).toBeVisible();
     await expect(alice.getByText(/Отправлено$/)).toBeVisible();

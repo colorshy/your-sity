@@ -1,3 +1,4 @@
+import { BackendUnavailableError } from "../../src/lib/appwrite/provider-boundary";
 import { CityService } from "../../src/lib/appwrite/service";
 import type {
   Repository,
@@ -70,7 +71,7 @@ export class Memory implements Repository {
     isolated.rows = structuredClone(this.rows);
     const result = await work(isolated);
     if (JSON.stringify([...this.rows]) !== baseline)
-      throw new Error("Transaction conflict");
+      throw new BackendUnavailableError(409);
     this.rows = isolated.rows;
     return result;
   }

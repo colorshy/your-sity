@@ -14,6 +14,7 @@ import type {
 } from "./types";
 import { draftLifetimeMs } from "./media-limits";
 import { rankForYou } from "../recommendations";
+import { BackendUnavailableError } from "./provider-boundary";
 import { AccessError, owner, text, validId } from "./policy";
 export const membershipId = (user: string, community: string) =>
   createHash("sha256")
@@ -713,9 +714,10 @@ export class CityService {
       } else if (!enabled && existing) await repo.delete(table, rid);
     });
   }
-  private async messagePeer(uid: string) {
+  private async messagePeer(uid: string, writing = false) {
     if (!this.repo.supportsMessages) throw new AccessError();
     const peer = await this.target(uid);
+    if (writing) await this.fenceParticipants([uid]);
     if ((await this.hiddenAuthors()).has(uid)) throw new AccessError();
     return peer;
   }
@@ -813,14 +815,31 @@ export class CityService {
       readThrough,
     };
   }
+  private async messageTransaction(
+    work: (service: CityService, repo: Repository) => Promise<void>,
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.repo.transaction((repo) =>
+          work(new CityService(repo, this.actor), repo),
+        );
+      } catch (error) {
+        // A conflict invalidates the snapshot. Reauthorize in a fresh transaction.
+        if (
+          !(error instanceof BackendUnavailableError) ||
+          error.code !== 409 ||
+          attempt >= 3
+        )
+          throw error;
+      }
+    }
+  }
   async sendMessage(uid: string, body: string, requestId: string) {
     if (!this.repo.supportsMessages || !validId(requestId))
       throw new AccessError();
     const content = text(body, 1, 2000);
-    await this.repo.transaction(async (repo) => {
-      const svc = new CityService(repo, this.actor);
-      await svc.messagePeer(uid);
-      await svc.fenceParticipants([uid]);
+    await this.messageTransaction(async (svc, repo) => {
+      await svc.messagePeer(uid, true);
       // Messaging does not require friendship. messagePeer and the participant
       // transaction fence enforce resident visibility and block restrictions.
       const { key, left, right, dialog } = await svc.dialogBetween(uid);
@@ -870,10 +889,8 @@ export class CityService {
   async readMessages(uid: string, through: string) {
     if (!this.repo.supportsMessages || !validId(through))
       throw new AccessError();
-    await this.repo.transaction(async (repo) => {
-      const svc = new CityService(repo, this.actor);
-      await svc.messagePeer(uid);
-      await svc.fenceParticipants([uid]);
+    await this.messageTransaction(async (svc, repo) => {
+      await svc.messagePeer(uid, true);
       const { dialog } = await svc.dialogBetween(uid);
       const message = await repo.get("messages", through);
       if (

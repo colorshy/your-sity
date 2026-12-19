@@ -796,3 +796,54 @@ test("history pages keep a stable sequence when newer messages arrive", async ()
   );
   assert.equal((await bob.dialogs())[0].unread, true);
 });
+
+test("concurrent sends retry fresh snapshots without losing messages or duplicating retries", async () => {
+  const { repo, alice, bob } = await setup();
+  await Promise.all([
+    alice.sendMessage("bob", "One", "same-request"),
+    alice.sendMessage("bob", "One", "same-request"),
+    bob.sendMessage("alice", "Two", "distinct-request"),
+  ]);
+  const chat = await alice.chat("bob");
+  assert.deepEqual(
+    chat.messages.map((m) => m.sequence),
+    [1, 2],
+  );
+  assert.deepEqual(chat.messages.map((m) => m.body).sort(), ["One", "Two"]);
+  assert.equal((await repo.list("dialogs")).length, 1);
+  assert.equal((await repo.list("messages")).length, 2);
+  assert.equal((await repo.list("notifications")).length, 2);
+});
+
+test("a block committed during a send prevents the conflicted send from retrying past it", async () => {
+  const staged = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  class PausedMessages extends Memory {
+    override async create<K extends Table>(
+      table: K,
+      id: string,
+      data: Omit<Rows[K], keyof Base>,
+    ) {
+      const row = await super.create(table, id, data);
+      if (table === "messages") {
+        staged.resolve();
+        await resume.promise;
+      }
+      return row;
+    }
+  }
+  const { repo, alice, bob } = await setup(new PausedMessages());
+  const send = assert.rejects(
+    alice.sendMessage("bob", "Racing block", "before-block"),
+  );
+  await staged.promise;
+  try {
+    await bob.connection("alice", "block", true);
+  } finally {
+    resume.resolve();
+  }
+  await send;
+  assert.deepEqual(await repo.list("dialogs"), []);
+  assert.deepEqual(await repo.list("messages"), []);
+  assert.deepEqual(await repo.list("notifications"), []);
+});

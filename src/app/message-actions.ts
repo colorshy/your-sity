@@ -4,9 +4,36 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireResident } from "@/lib/auth";
 import { validId } from "@/lib/appwrite/policy";
-import { guardAction } from "@/lib/operations/abuse";
+import { checkAbuse, guardAction } from "@/lib/operations/abuse";
 
-async function messageAction(form: FormData, operation: "send" | "read") {
+export async function sendMessage(
+  _previous: "rate" | "unavailable" | "save" | null,
+  form: FormData,
+): Promise<"rate" | "unavailable" | "save" | null> {
+  const limit = await checkAbuse("write");
+  if (limit === "limited") return "rate";
+  if (limit === "unavailable") return "unavailable";
+  const { service } = await requireResident();
+  const peer = form.get("peer");
+  const body = form.get("body");
+  const request = form.get("request");
+  if (
+    typeof peer !== "string" ||
+    !validId(peer) ||
+    typeof body !== "string" ||
+    typeof request !== "string"
+  )
+    return "save";
+  try {
+    await service.sendMessage(peer, body, request);
+  } catch {
+    return "save";
+  }
+  revalidatePath("/", "layout");
+  redirect("/messages/" + peer);
+}
+
+export async function readMessages(form: FormData) {
   const peer = form.get("peer");
   if (typeof peer !== "string" || !validId(peer)) redirect("/messages");
   const path = "/messages/" + peer;
@@ -15,24 +42,10 @@ async function messageAction(form: FormData, operation: "send" | "read") {
   try {
     const request = form.get("request");
     if (typeof request !== "string") throw new Error();
-    if (operation === "send") {
-      const body = form.get("body");
-      if (typeof body !== "string") throw new Error();
-      await service.sendMessage(peer, body, request);
-    } else {
-      await service.readMessages(peer, request);
-    }
+    await service.readMessages(peer, request);
   } catch {
     redirect(path + "?error=save");
   }
   revalidatePath("/", "layout");
   redirect(path);
-}
-
-export async function sendMessage(form: FormData) {
-  await messageAction(form, "send");
-}
-
-export async function readMessages(form: FormData) {
-  await messageAction(form, "read");
 }

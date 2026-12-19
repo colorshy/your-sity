@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { readMessages, sendMessage } from "@/app/message-actions";
+import { readMessages } from "@/app/message-actions";
 import { appwriteConfig } from "@/lib/appwrite/config";
 import { AccessError } from "@/lib/appwrite/policy";
 import { requireResident } from "@/lib/auth";
 import { translator } from "@/lib/locale";
 import { Configuration, Notice, Shell } from "@/components/backend/shell";
 import { ProfileLink } from "@/components/backend/profile-identity";
+import { MessageComposer } from "@/components/backend/message-composer";
 import { Submit } from "@/components/backend/submit";
 
 export default async function Page({
@@ -36,6 +37,7 @@ export default async function Page({
     throw error;
   }
   const url = "/messages/" + id;
+  const requestId = randomUUID();
   const time = new Intl.DateTimeFormat(locale === "kk" ? "kk-KZ" : "ru-RU", {
     timeZone: "Asia/Almaty",
     dateStyle: "short",
@@ -95,17 +97,28 @@ export default async function Page({
         </form>
       )}
       {chat.canSend ? (
-        <form action={sendMessage} className="form-panel">
-          <input type="hidden" name="peer" value={id} />
-          <input type="hidden" name="request" value={randomUUID()} />
-          <label>
-            {t("Хабар", "Сообщение")}
-            <textarea name="body" rows={3} maxLength={2000} required />
-          </label>
-          <Submit pendingLabel={t("Жіберіліп жатыр…", "Отправляем…")}>
-            {t("Жіберу", "Отправить")}
-          </Submit>
-        </form>
+        <MessageComposer
+          key={requestId}
+          peer={id}
+          requestId={requestId}
+          label={t("Хабар", "Сообщение")}
+          pendingLabel={t("Жіберіліп жатыр…", "Отправляем…")}
+          send={t("Жіберу", "Отправить")}
+          errors={{
+            rate: t(
+              "Тым көп сұрау. Кейінірек қайталаңыз.",
+              "Слишком много запросов. Попробуйте позже.",
+            ),
+            unavailable: t(
+              "Қызмет уақытша қолжетімсіз.",
+              "Сервис временно недоступен.",
+            ),
+            save: t(
+              "Хабар жіберілмеді. Қайта көріңіз.",
+              "Не удалось отправить сообщение. Повторите попытку.",
+            ),
+          }}
+        />
       ) : (
         <p>
           {t("Хабар жіберу қолжетімсіз.", "Отправка сообщений недоступна.")}

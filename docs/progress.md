@@ -480,3 +480,44 @@ The profile message link and server-side sending are available to visible,
 onboarded residents of the same city regardless of friendship or follow.
 Existing participant checks, rate limits and blocking remain in place.
 No schema migration is required.
+
+## MVP 5.7 — messaging safety and beta readiness
+
+Based on `a40a1ce4ef9931b08414c24a4a7ddb71d6b95e32`. Visible, onboarded
+residents of the same city can message each other regardless of friendship.
+The server validates the authenticated participant, recipient and content.
+A send or receipt that encounters Appwrite HTTP 409 retries in a fresh
+transaction, up to three attempts in total. Each attempt rechecks eligibility
+and checks blocks after touching the participant rows. Other provider errors return
+to the caller. The composer keeps the draft and request ID after an error, and
+uses a fresh ID when the draft is edited. Retries of the unchanged request
+preserve one message and one notification.
+
+The existing write Firewall rule, bilateral block and mute visibility remain
+the current controls. The beta has no dedicated per-sender or per-recipient
+messaging quota. Recipient opt-in, a message-request inbox, per-account
+quotas, and a message-reporting workflow that preserves evidence for review
+need product decisions. Persistent preferences, requests, quotas or report
+references would need a separately reviewed storage design.
+
+Local verification on Node and the loopback SDK fixture:
+
+- `npm run lint`, `npm run typecheck` and `npm run build` passed.
+- `npm run test:security` passed 32/32, `npm run test:multiuser` 27/27,
+  `npm run test:operations` 14/14, and `npm run test:bootstrap` 8/8.
+- `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm test -- --reporter=list`
+  passed 90/90 across desktop, tablet and mobile. The messaging flow checks
+  draft and request ID retention on a rejected send, receipts and blocking.
+- Domain checks cover third-party history and receipt denial, cross-city
+  denial, bilateral blocking, concurrent sends and duplicate retries, and a
+  block that commits while a send is staged.
+
+The operator reports all 16 tables and available private messaging metadata
+in isolated project `6ab4b121002386b3d769`, database `your_city_db`. This
+revision has no schema change. The MVP 5.6 two-table migration is already
+satisfied and should not be reapplied. Hosted release gates remain: verify
+the exact protected Preview SHA, isolated binding and `/api/ready`, direct
+Appwrite denial for anonymous and ordinary sessions, live SDK transaction
+conflicts with parallel sends and a concurrent block, and end-to-end
+messaging, receipts and Firewall enforcement with authorized disposable
+accounts. No hosted acceptance was performed in this task.
