@@ -3,15 +3,19 @@ import { validId } from "./policy";
 import { Query, type TablesDB } from "node-appwrite";
 import type { Base, Filter, Page, Repository, Rows, Table } from "./types";
 import type { Schema } from "./schema";
+type OptionalTable =
+  | "friendships"
+  | "dialogs"
+  | "messages"
+  | "user_preferences"
+  | "message_reports"
+  | "moderation_decisions";
 export class AppwriteRepository implements Repository {
   constructor(
     private db: TablesDB,
     private databaseId: string,
-    private schemas: Record<
-      Exclude<Table, "friendships" | "dialogs" | "messages">,
-      Schema
-    > &
-      Partial<Record<"friendships" | "dialogs" | "messages", Schema>>,
+    private schemas: Record<Exclude<Table, OptionalTable>, Schema> &
+      Partial<Record<OptionalTable, Schema>>,
     private transactionId?: string,
   ) {}
   get supportsFriendships() {
@@ -21,6 +25,15 @@ export class AppwriteRepository implements Repository {
     return Boolean(
       this.schemas.dialogs && this.schemas.messages && this.supportsFriendships,
     );
+  }
+  get supportsPreferences() {
+    return Boolean(this.schemas.user_preferences);
+  }
+  get supportsMessageReports() {
+    return Boolean(this.schemas.message_reports && this.supportsMessages);
+  }
+  get supportsModerationHistory() {
+    return Boolean(this.schemas.moderation_decisions);
   }
   private schema(table: Table) {
     const schema = this.schemas[table];

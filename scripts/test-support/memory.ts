@@ -15,6 +15,15 @@ export class Memory implements Repository {
   get supportsMessages() {
     return true;
   }
+  get supportsPreferences() {
+    return true;
+  }
+  get supportsMessageReports() {
+    return true;
+  }
+  get supportsModerationHistory() {
+    return true;
+  }
   rows = new Map<string, Base & Record<string, unknown>>();
   async get<K extends Table>(table: K, id: string) {
     return (this.rows.get(table + ":" + id) as Rows[K]) ?? null;

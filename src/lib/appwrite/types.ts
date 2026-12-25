@@ -58,6 +58,47 @@ export type Friendship = Base & {
 };
 export type FriendOperation =
   "send" | "accept" | "decline" | "cancel" | "remove";
+export type DmPolicy = "everyone" | "friends" | "nobody";
+export type MessageReportCategory =
+  | "spam"
+  | "harassment"
+  | "threats"
+  | "scam"
+  | "other";
+export type MessageReportStatus = "open" | "under_review" | "resolved";
+export type ModerationOutcome =
+  | "claimed"
+  | "hide"
+  | "dismiss"
+  | "warn"
+  | "uphold";
+export type ModerationReportType = "post" | "comment" | "message";
+export type UserPreference = Base & {
+  user_id: string;
+  dm_policy: DmPolicy;
+  read_receipts: boolean;
+};
+export type MessageReport = Base & {
+  dialog_id: string;
+  message_id: string;
+  reporter_id: string;
+  reported_user_id: string;
+  category: MessageReportCategory;
+  description?: string | null;
+  evidence_excerpt: string;
+  evidence_created_at: string;
+  status: MessageReportStatus;
+  reviewer_id?: string | null;
+};
+export type ModerationDecision = Base & {
+  report_type: ModerationReportType;
+  report_id: string;
+  reviewer_id: string;
+  from_status: string;
+  to_status: string;
+  outcome: ModerationOutcome;
+  reason: string;
+};
 export type Dialog = Base & {
   left_id: string;
   right_id: string;
@@ -106,6 +147,9 @@ export type Rows = {
   friendships: Friendship;
   dialogs: Dialog;
   messages: Message;
+  user_preferences: UserPreference;
+  message_reports: MessageReport;
+  moderation_decisions: ModerationDecision;
 };
 export type Table = keyof Rows;
 export type Filter = {
@@ -121,6 +165,9 @@ export type Page = {
 export interface Repository {
   readonly supportsFriendships?: boolean;
   readonly supportsMessages?: boolean;
+  readonly supportsPreferences?: boolean;
+  readonly supportsMessageReports?: boolean;
+  readonly supportsModerationHistory?: boolean;
   get<K extends Table>(table: K, id: string): Promise<Rows[K] | null>;
   list<K extends Table>(
     table: K,

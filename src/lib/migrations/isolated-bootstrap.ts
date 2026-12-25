@@ -208,6 +208,48 @@ export const definitions: Record<Table, Definition> = {
       index("yc_message_sequence", ["dialog_id", "sequence"], "unique"),
     ],
   },
+  user_preferences: {
+    columns: [
+      string("user_id"),
+      string("dm_policy", 16),
+      boolean("read_receipts"),
+    ],
+    indexes: [index("yc_prefs_user", ["user_id"], "unique")],
+  },
+  message_reports: {
+    columns: [
+      string("dialog_id"),
+      string("message_id"),
+      string("reporter_id"),
+      string("reported_user_id"),
+      string("category", 32),
+      string("description", 1000, false),
+      string("evidence_excerpt", 500),
+      string("evidence_created_at", 32),
+      string("status", 16),
+      string("reviewer_id", 36, false),
+    ],
+    indexes: [
+      index("yc_msg_reports_queue", ["status"]),
+      index("yc_msg_reports_dialog", ["dialog_id"]),
+      index("yc_msg_reports_reported", ["reported_user_id"]),
+    ],
+  },
+  moderation_decisions: {
+    columns: [
+      string("report_type", 16),
+      string("report_id"),
+      string("reviewer_id"),
+      string("from_status", 16),
+      string("to_status", 16),
+      string("outcome", 32),
+      string("reason", 500),
+    ],
+    indexes: [
+      index("yc_mod_decisions_report", ["report_id"]),
+      index("yc_mod_decisions_reviewer", ["reviewer_id"]),
+    ],
+  },
   post_reposts: {
     columns: mvp5Columns.post_reposts,
     indexes: mvp5Indexes.post_reposts.map((i) => ({

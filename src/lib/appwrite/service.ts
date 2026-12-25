@@ -11,11 +11,56 @@ import type {
   Friendship,
   Dialog,
   FriendOperation,
+  DmPolicy,
+  MessageReportCategory,
+  ModerationDecision,
+  ModerationReportType,
 } from "./types";
 import { draftLifetimeMs } from "./media-limits";
 import { rankForYou } from "../recommendations";
 import { BackendUnavailableError } from "./provider-boundary";
 import { AccessError, owner, text, validId } from "./policy";
+export type ResidentPreferences = {
+  dm_policy: DmPolicy;
+  read_receipts: boolean;
+};
+export type ModerationQueueItem = {
+  id: string;
+  created_at: string;
+  report_type: ModerationReportType;
+  status: string;
+  reporter_id: string;
+  reporter_name: string;
+  category: string;
+  reason: string;
+  post_id?: string;
+  comment_id?: string | null;
+  dialog_id?: string;
+  message_id?: string;
+  reported_user_id?: string;
+  reported_user_name?: string;
+  evidence_excerpt?: string;
+  evidence_created_at?: string;
+  reviewer_id?: string | null;
+  reviewer_name?: string | null;
+};
+export type ModerationQueueFilters = {
+  type?: "all" | "post" | "comment" | "message";
+  status?: "all" | "open" | "under_review" | "resolved" | "dismissed";
+  category?: string;
+  page?: number;
+};
+export type ModerationHistoryItem = ModerationDecision & {
+  reviewer_name: string;
+};
+const DM_POLICIES: readonly DmPolicy[] = ["everyone", "friends", "nobody"];
+const MESSAGE_REPORT_CATEGORIES: readonly MessageReportCategory[] = [
+  "spam",
+  "harassment",
+  "threats",
+  "scam",
+  "other",
+];
 export const membershipId = (user: string, community: string) =>
   createHash("sha256")
     .update(JSON.stringify([user, community]))
@@ -792,14 +837,114 @@ export class CityService {
       })
       .sort((a, b) => b.at.localeCompare(a.at) || a.uid.localeCompare(b.uid));
   }
+  async preferences(uid = this.actor.id): Promise<ResidentPreferences> {
+    if (!validId(uid)) throw new AccessError();
+    if (!this.repo.supportsPreferences) {
+      return { dm_policy: "everyone", read_receipts: true };
+    }
+    const row = await this.repo.get("user_preferences", uid);
+    if (!row) return { dm_policy: "everyone", read_receipts: true };
+    owner(uid, row.user_id);
+    const dm_policy = DM_POLICIES.includes(row.dm_policy)
+      ? row.dm_policy
+      : "everyone";
+    return { dm_policy, read_receipts: Boolean(row.read_receipts) };
+  }
+  async updatePreferences(
+    dm_policy: DmPolicy,
+    read_receipts: boolean,
+  ): Promise<ResidentPreferences> {
+    if (!this.repo.supportsPreferences) throw new AccessError();
+    if (!DM_POLICIES.includes(dm_policy) || typeof read_receipts !== "boolean")
+      throw new AccessError("Invalid input");
+    return this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor, this.moderators);
+      await svc.resident();
+      await svc.fenceParticipants([]);
+      const existing = await repo.get("user_preferences", this.actor.id);
+      if (existing) {
+        owner(this.actor.id, existing.user_id);
+        await repo.update("user_preferences", this.actor.id, {
+          dm_policy,
+          read_receipts,
+        });
+      } else {
+        await repo.create("user_preferences", this.actor.id, {
+          user_id: this.actor.id,
+          dm_policy,
+          read_receipts,
+        });
+      }
+      return { dm_policy, read_receipts };
+    });
+  }
+  async canMessagePeer(uid: string): Promise<boolean> {
+    if (!validId(uid) || uid === this.actor.id) return false;
+    const prefs = await this.preferences(uid);
+    if (prefs.dm_policy === "everyone") return true;
+    if (prefs.dm_policy === "nobody") return false;
+    if (!this.repo.supportsFriendships) return false;
+    const row = await this.repo.get(
+      "friendships",
+      friendshipId(this.actor.id, uid),
+    );
+    return Boolean(
+      row &&
+        row.status === "accepted" &&
+        ((row.requester_id === this.actor.id && row.recipient_id === uid) ||
+          (row.requester_id === uid && row.recipient_id === this.actor.id)),
+    );
+  }
+  async blockedAndMutedUsers() {
+    const resident = await this.resident();
+    const conns = await this.allRows("connections", [
+      { field: "user_id", value: this.actor.id },
+      { field: "kind", value: ["block", "mute"] },
+    ]);
+    const blockedIds = [
+      ...new Set(conns.filter((c) => c.kind === "block").map((c) => c.target_id)),
+    ];
+    const mutedIds = [
+      ...new Set(conns.filter((c) => c.kind === "mute").map((c) => c.target_id)),
+    ];
+    const allIds = [...new Set([...blockedIds, ...mutedIds])];
+    const profiles = allIds.length
+      ? await this.rowsByIds("profiles", "user_id", allIds)
+      : [];
+    const names = new Map(
+      profiles
+        .filter((p) => p.onboarded && p.city_id === resident.city_id)
+        .map((p) => [p.user_id, p.display_name]),
+    );
+    const project = (uids: string[]) =>
+      uids
+        .flatMap((uid) => {
+          const name = names.get(uid);
+          return name === undefined ? [] : [{ uid, name }];
+        })
+        .sort(
+          (a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid),
+        );
+    return {
+      blocked: project(blockedIds),
+      muted: project(mutedIds),
+    };
+  }
   async chat(uid: string, before?: number) {
     const peer = await this.messagePeer(uid);
-    const { dialog } = await this.dialogBetween(uid);
-    const canSend = true;
+    const [{ dialog }, canSend, myPrefs, peerPrefs] = await Promise.all([
+      this.dialogBetween(uid),
+      this.canMessagePeer(uid),
+      this.preferences(this.actor.id),
+      this.preferences(uid),
+    ]);
+    const receiptsShared = myPrefs.read_receipts && peerPrefs.read_receipts;
     if (!dialog) {
       return {
         peer,
         canSend,
+        readReceiptsEnabled: myPrefs.read_receipts,
+        receiptsShared,
         lastSent: 0,
         messages: [],
         older: null,
@@ -830,14 +975,17 @@ export class CityService {
         ...row,
         mine: row.sender_id === this.actor.id,
         read:
-          row.sequence <=
-          (row.sender_id === this.actor.id ? receipts.peer : receipts.mine),
+          row.sender_id === this.actor.id
+            ? receiptsShared && row.sequence <= receipts.peer
+            : row.sequence <= receipts.mine,
       }));
     const readThrough =
       messages.findLast((row) => !row.mine && !row.read)?.id ?? null;
     return {
       peer,
       canSend,
+      readReceiptsEnabled: myPrefs.read_receipts,
+      receiptsShared,
       lastSent:
         dialog.left_id === this.actor.id ? dialog.left_sent : dialog.right_sent,
       messages,
@@ -845,13 +993,13 @@ export class CityService {
       readThrough,
     };
   }
-  private async messageTransaction(
-    work: (service: CityService, repo: Repository) => Promise<void>,
-  ) {
+  private async messageTransaction<T>(
+    work: (service: CityService, repo: Repository) => Promise<T>,
+  ): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.repo.transaction((repo) =>
-          work(new CityService(repo, this.actor), repo),
+          work(new CityService(repo, this.actor, this.moderators), repo),
         );
       } catch (error) {
         // A conflict invalidates the snapshot. Reauthorize in a fresh transaction.
@@ -870,8 +1018,10 @@ export class CityService {
     const content = text(body, 1, 2000);
     await this.messageTransaction(async (svc, repo) => {
       await svc.messagePeer(uid, true);
+      if (!(await svc.canMessagePeer(uid)))
+        throw new AccessError("Recipient messaging restricted");
       // Messaging does not require friendship. messagePeer and the participant
-      // transaction fence enforce resident visibility and block restrictions.
+      // transaction fence enforce resident visibility, block, and DM policy restrictions.
       const { key, left, right, dialog } = await svc.dialogBetween(uid);
       const messageId = membershipId(
         this.actor.id,
@@ -936,6 +1086,67 @@ export class CityService {
       await repo.update("dialogs", dialog.id, { [field]: message.sequence });
     });
   }
+  async reportMessage(
+    peerUid: string,
+    messageId: string,
+    category: string,
+    description?: string,
+  ): Promise<{ id: string; duplicate: boolean }> {
+    if (
+      !this.repo.supportsMessageReports ||
+      !validId(peerUid) ||
+      !validId(messageId) ||
+      !MESSAGE_REPORT_CATEGORIES.includes(category as MessageReportCategory)
+    )
+      throw new AccessError("Invalid input");
+    const trimmedDesc =
+      description === undefined ? null : description.trim() || null;
+    if (trimmedDesc !== null && trimmedDesc.length > 1000)
+      throw new AccessError("Invalid input");
+    return this.messageTransaction(async (svc, repo) => {
+      await svc.target(peerUid);
+      const { dialog } = await svc.dialogBetween(peerUid);
+      if (!dialog) throw new AccessError();
+      const message = await repo.get("messages", messageId);
+      if (
+        !message ||
+        message.dialog_id !== dialog.id ||
+        message.sender_id !== peerUid
+      )
+        throw new AccessError();
+      const reportId = membershipId(
+        this.actor.id,
+        JSON.stringify(["msg_report", dialog.id, messageId]),
+      );
+      const existing = await repo.get("message_reports", reportId);
+      if (existing) {
+        if (
+          existing.reporter_id !== this.actor.id ||
+          existing.dialog_id !== dialog.id ||
+          existing.message_id !== messageId
+        )
+          throw new AccessError();
+        return { id: existing.id, duplicate: true };
+      }
+      const excerpt =
+        message.body.length > 500
+          ? message.body.slice(0, 497) + "..."
+          : message.body;
+      const created = await repo.create("message_reports", reportId, {
+        dialog_id: dialog.id,
+        message_id: messageId,
+        reporter_id: this.actor.id,
+        reported_user_id: peerUid,
+        category: category as MessageReportCategory,
+        description: trimmedDesc,
+        evidence_excerpt: excerpt,
+        evidence_created_at: message.created_at,
+        status: "open",
+        reviewer_id: null,
+      });
+      return { id: created.id, duplicate: false };
+    });
+  }
   async residentDirectory(query = "", page = 1) {
     const resident = await this.resident();
     const needle = query.trim().normalize("NFC").toLowerCase();
@@ -961,7 +1172,7 @@ export class CityService {
     const offset = pageOffset(page);
     const visible = matches.slice(offset, offset + 20);
     const ids = visible.map((p) => p.user_id);
-    const [follows, friendships] = await Promise.all([
+    const [follows, friendships, prefsRows] = await Promise.all([
       ids.length
         ? this.repo.list(
             "connections",
@@ -973,14 +1184,23 @@ export class CityService {
             { limit: 20 },
           )
         : [],
-      this.repo.supportsFriendships
+      this.repo.supportsFriendships && ids.length
         ? this.rowsByIds(
             "friendships",
             "id",
             ids.map((uid) => friendshipId(this.actor.id, uid)),
           )
         : [],
+      this.repo.supportsPreferences && ids.length
+        ? this.rowsByIds("user_preferences", "user_id", ids)
+        : [],
     ]);
+    const policyByUser = new Map<string, DmPolicy>(
+      prefsRows.map((r) => [
+        r.user_id,
+        DM_POLICIES.includes(r.dm_policy) ? r.dm_policy : "everyone",
+      ]),
+    );
     return {
       more: matches.length > offset + 20,
       people: visible.map((p) => {
@@ -992,18 +1212,26 @@ export class CityService {
               (r.recipient_id === this.actor.id &&
                 r.requester_id === p.user_id)),
         );
+        const friendship =
+          row?.status === "accepted"
+            ? "accepted"
+            : row?.requester_id === this.actor.id
+              ? "outgoing"
+              : row
+                ? "incoming"
+                : "none";
+        const policy = policyByUser.get(p.user_id) ?? "everyone";
+        const canMessage =
+          policy === "everyone" ||
+          (policy === "friends" &&
+            Boolean(this.repo.supportsFriendships) &&
+            friendship === "accepted");
         return {
           uid: p.user_id,
           name: p.display_name,
           following: follows.some((f) => f.target_id === p.user_id),
-          friendship:
-            row?.status === "accepted"
-              ? "accepted"
-              : row?.requester_id === this.actor.id
-                ? "outgoing"
-                : row
-                  ? "incoming"
-                  : "none",
+          friendship,
+          canMessage,
         };
       }),
     };
@@ -1468,13 +1696,204 @@ export class CityService {
       desc: true,
     });
   }
-  async resolveReport(rid: string, decision: string) {
+  async moderationQueue(
+    filters: ModerationQueueFilters = {},
+  ): Promise<{ items: ModerationQueueItem[]; more: boolean }> {
+    if (!this.isModerator()) throw new AccessError();
+    const type = filters.type ?? "all";
+    const status = filters.status ?? "open";
+    const category = filters.category?.trim() || "all";
+    const page = filters.page ?? 1;
+    const includeContent =
+      type !== "message" &&
+      status !== "under_review" &&
+      (category === "all" || category === "content");
+    const includeMessages =
+      Boolean(this.repo.supportsMessageReports) &&
+      (type === "all" || type === "message") &&
+      status !== "dismissed" &&
+      category !== "content";
+    const reportFilters: Filter[] =
+      status === "all" ? [] : [{ field: "status", value: status }];
+    const msgFilters: Filter[] = [
+      ...(status === "all" ? [] : [{ field: "status", value: status }]),
+      ...(category === "all" ? [] : [{ field: "category", value: category }]),
+    ];
+    const [contentRows, messageRows] = await Promise.all([
+      includeContent ? this.allRows("reports", reportFilters, true) : [],
+      includeMessages ? this.allRows("message_reports", msgFilters, true) : [],
+    ]);
+    const filteredContent = contentRows.filter((r) =>
+      type === "post"
+        ? !r.comment_id
+        : type === "comment"
+          ? Boolean(r.comment_id)
+          : true,
+    );
+    type RawItem =
+      | { kind: "content"; created_at: string; id: string; row: Rows["reports"] }
+      | {
+          kind: "message";
+          created_at: string;
+          id: string;
+          row: Rows["message_reports"];
+        };
+    const merged: RawItem[] = [
+      ...filteredContent.map(
+        (row): RawItem => ({
+          kind: "content",
+          created_at: row.created_at,
+          id: row.id,
+          row,
+        }),
+      ),
+      ...messageRows.map(
+        (row): RawItem => ({
+          kind: "message",
+          created_at: row.created_at,
+          id: row.id,
+          row,
+        }),
+      ),
+    ].sort(
+      (a, b) =>
+        b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+    );
+    const offset = pageOffset(page);
+    const sliced = merged.slice(offset, offset + 21);
+    const more = sliced.length > 20;
+    const pageRaw = sliced.slice(0, 20);
+    const userIds = pageRaw.flatMap((item) =>
+      item.kind === "content"
+        ? [item.row.reporter_id]
+        : [
+            item.row.reporter_id,
+            item.row.reported_user_id,
+            ...(item.row.reviewer_id ? [item.row.reviewer_id] : []),
+          ],
+    );
+    const profiles = userIds.length
+      ? await this.authors(userIds.map((uid) => ({ author_id: uid })))
+      : [];
+    const names = new Map(profiles.map((p) => [p.id, p.display_name]));
+    const items: ModerationQueueItem[] = pageRaw.map((item) => {
+      if (item.kind === "content") {
+        const r = item.row;
+        return {
+          id: r.id,
+          created_at: r.created_at,
+          report_type: r.comment_id ? "comment" : "post",
+          status: r.status,
+          reporter_id: r.reporter_id,
+          reporter_name: names.get(r.reporter_id) ?? "",
+          category: "content",
+          reason: r.reason,
+          post_id: r.post_id,
+          comment_id: r.comment_id ?? null,
+        };
+      }
+      const r = item.row;
+      return {
+        id: r.id,
+        created_at: r.created_at,
+        report_type: "message",
+        status: r.status,
+        reporter_id: r.reporter_id,
+        reporter_name: names.get(r.reporter_id) ?? "",
+        category: r.category,
+        reason: r.description ?? "",
+        dialog_id: r.dialog_id,
+        message_id: r.message_id,
+        reported_user_id: r.reported_user_id,
+        reported_user_name: names.get(r.reported_user_id) ?? "",
+        evidence_excerpt: r.evidence_excerpt,
+        evidence_created_at: r.evidence_created_at,
+        reviewer_id: r.reviewer_id ?? null,
+        reviewer_name: r.reviewer_id ? (names.get(r.reviewer_id) ?? "") : null,
+      };
+    });
+    return { items, more };
+  }
+  async claimMessageReport(reportId: string) {
+    if (
+      !this.isModerator() ||
+      !this.repo.supportsMessageReports ||
+      !validId(reportId)
+    )
+      throw new AccessError();
+    await this.repo.transaction(async (repo) => {
+      const row = await repo.get("message_reports", reportId);
+      if (!row || row.status !== "open") throw new AccessError();
+      await repo.update("message_reports", reportId, {
+        status: "under_review",
+        reviewer_id: this.actor.id,
+      });
+      if (repo.supportsModerationHistory) {
+        await repo.create("moderation_decisions", id(), {
+          report_type: "message",
+          report_id: reportId,
+          reviewer_id: this.actor.id,
+          from_status: "open",
+          to_status: "under_review",
+          outcome: "claimed",
+          reason: "Assigned for review",
+        });
+      }
+    });
+  }
+  async resolveMessageReport(
+    reportId: string,
+    outcome: "uphold" | "warn" | "dismiss",
+    reason: string,
+  ) {
+    if (
+      !this.isModerator() ||
+      !this.repo.supportsMessageReports ||
+      !validId(reportId) ||
+      !["uphold", "warn", "dismiss"].includes(outcome)
+    )
+      throw new AccessError();
+    const cleanedReason = text(reason, 5, 500);
+    await this.repo.transaction(async (repo) => {
+      const row = await repo.get("message_reports", reportId);
+      if (
+        !row ||
+        !(
+          row.status === "open" ||
+          (row.status === "under_review" && row.reviewer_id === this.actor.id)
+        )
+      )
+        throw new AccessError();
+      await repo.update("message_reports", reportId, {
+        status: "resolved",
+        reviewer_id: this.actor.id,
+      });
+      if (repo.supportsModerationHistory) {
+        await repo.create("moderation_decisions", id(), {
+          report_type: "message",
+          report_id: reportId,
+          reviewer_id: this.actor.id,
+          from_status: row.status,
+          to_status: "resolved",
+          outcome,
+          reason: cleanedReason,
+        });
+      }
+    });
+  }
+  async resolveReport(rid: string, decision: string, note?: string) {
     if (
       !this.isModerator() ||
       !validId(rid) ||
       !["hide", "dismiss"].includes(decision)
     )
       throw new AccessError();
+    const defaultReason =
+      decision === "hide"
+        ? "Content hidden by moderator"
+        : "Report dismissed by moderator";
+    const trimmedNote = note?.trim() ?? "";
+    const reason = trimmedNote ? text(trimmedNote, 1, 500) : defaultReason;
     await this.repo.transaction(async (repo) => {
       const report = await repo.get("reports", rid);
       if (!report || report.status !== "open") throw new AccessError();
@@ -1489,10 +1908,48 @@ export class CityService {
         } else if (post.status !== "deleted")
           await repo.update("posts", post.id, { status: "hidden" });
       }
+      const toStatus = decision === "hide" ? "resolved" : "dismissed";
       await repo.update("reports", rid, {
-        status: decision === "hide" ? "resolved" : "dismissed",
+        status: toStatus,
       });
+      if (repo.supportsModerationHistory) {
+        await repo.create("moderation_decisions", id(), {
+          report_type: report.comment_id ? "comment" : "post",
+          report_id: rid,
+          reviewer_id: this.actor.id,
+          from_status: "open",
+          to_status: toStatus,
+          outcome: decision === "hide" ? "hide" : "dismiss",
+          reason,
+        });
+      }
     });
+  }
+  async moderationHistory(
+    page = 1,
+  ): Promise<{ items: ModerationHistoryItem[]; more: boolean }> {
+    if (!this.isModerator()) throw new AccessError();
+    if (!this.repo.supportsModerationHistory) {
+      return { items: [], more: false };
+    }
+    const rows = await this.repo.list("moderation_decisions", [], {
+      limit: 21,
+      offset: pageOffset(page),
+      desc: true,
+    });
+    const more = rows.length > 20;
+    const pageRows = rows.slice(0, 20);
+    const profiles = pageRows.length
+      ? await this.authors(pageRows.map((r) => ({ author_id: r.reviewer_id })))
+      : [];
+    const names = new Map(profiles.map((p) => [p.id, p.display_name]));
+    return {
+      items: pageRows.map((r) => ({
+        ...r,
+        reviewer_name: names.get(r.reviewer_id) ?? "",
+      })),
+      more,
+    };
   }
   async authors(posts: Pick<Post, "author_id">[]) {
     const ids = [...new Set(posts.map((p) => p.author_id))];

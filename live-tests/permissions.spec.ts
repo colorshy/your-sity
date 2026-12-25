@@ -1,6 +1,7 @@
 /** Authorized HTTPS Preview only; never loaded by local playwright.config.ts. */
 import { test, expect, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { isolatedProjectId } from "../src/lib/appwrite/config";
 test.skip(
   process.env.YOUR_CITY_LIVE_BETA !== "1" ||
     !process.env.YOUR_CITY_VERIFIED_PREVIEW,
@@ -72,11 +73,11 @@ test("live moderator decisions, forged ownership and direct Appwrite private-tab
   const endpoint = "https://fra.cloud.appwrite.io/v1";
   const direct = await playwright.request.newContext({
     baseURL: endpoint,
-    extraHTTPHeaders: { "X-Appwrite-Project": "your-city" },
+    extraHTTPHeaders: { "X-Appwrite-Project": isolatedProjectId },
   });
   const anonymous = await playwright.request.newContext({
     baseURL: endpoint,
-    extraHTTPHeaders: { "X-Appwrite-Project": "your-city" },
+    extraHTTPHeaders: { "X-Appwrite-Project": isolatedProjectId },
   });
   try {
     await login(alice, "A");
@@ -141,6 +142,12 @@ test("live moderator decisions, forged ownership and direct Appwrite private-tab
         "bookmarks",
         "connections",
         "notifications",
+        "friendships",
+        "dialogs",
+        "messages",
+        "user_preferences",
+        "message_reports",
+        "moderation_decisions",
       ]) {
         const response = await client.get(
           endpoint + "/tablesdb/your_city_db/tables/" + table + "/rows",

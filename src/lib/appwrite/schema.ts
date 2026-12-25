@@ -79,6 +79,32 @@ export const fields: Record<Table, Record<string, string[]>> = {
     sequence: ["sequence"],
     body: ["body"],
   },
+  user_preferences: {
+    user_id: ["user_id"],
+    dm_policy: ["dm_policy"],
+    read_receipts: ["read_receipts"],
+  },
+  message_reports: {
+    dialog_id: ["dialog_id"],
+    message_id: ["message_id"],
+    reporter_id: ["reporter_id"],
+    reported_user_id: ["reported_user_id"],
+    category: ["category"],
+    description: ["description"],
+    evidence_excerpt: ["evidence_excerpt"],
+    evidence_created_at: ["evidence_created_at"],
+    status: ["status"],
+    reviewer_id: ["reviewer_id"],
+  },
+  moderation_decisions: {
+    report_type: ["report_type"],
+    report_id: ["report_id"],
+    reviewer_id: ["reviewer_id"],
+    from_status: ["from_status"],
+    to_status: ["to_status"],
+    outcome: ["outcome"],
+    reason: ["reason"],
+  },
   post_media: {
     post_id: ["post_id"],
     file_id: ["file_id"],
@@ -98,13 +124,22 @@ export const uniqueFields: Partial<Record<Table, string[]>> = {
   bookmarks: ["user_id", "post_id"],
   connections: ["user_id", "target_id", "kind"],
   messages: ["dialog_id", "sequence"],
+  user_preferences: ["user_id"],
 };
 export const tables = Object.keys(fields) as Table[];
 export function tablesForProject(isolated: boolean) {
   return isolated
     ? tables
     : tables.filter(
-        (table) => !["friendships", "dialogs", "messages"].includes(table),
+        (table) =>
+          ![
+            "friendships",
+            "dialogs",
+            "messages",
+            "user_preferences",
+            "message_reports",
+            "moderation_decisions",
+          ].includes(table),
       );
 }
 export type Column = {
@@ -200,7 +235,7 @@ export function inspectSchema(
       !c ||
       c.status !== "available" ||
       c.array ||
-      (["onboarded", "is_read", "ready"].includes(field)
+      (["onboarded", "is_read", "ready", "read_receipts"].includes(field)
         ? c.type !== "boolean"
         : [
               "position",
@@ -226,6 +261,8 @@ export function inspectSchema(
       ((table === "profiles" && field === "social_version") ||
         (table === "comments" && field === "parent_id") ||
         (table === "reports" && field === "comment_id") ||
+        (table === "message_reports" &&
+          ["description", "reviewer_id"].includes(field)) ||
         (table === "notifications" &&
           ["post_id", "comment_id"].includes(field))) &&
       (c.required || c.default != null)
@@ -247,9 +284,16 @@ export function inspectSchema(
         "friendships",
         "dialogs",
         "messages",
+        "user_preferences",
+        "message_reports",
+        "moderation_decisions",
       ].includes(table) &&
       !(
         table === "notifications" && ["post_id", "comment_id"].includes(field)
+      ) &&
+      !(
+        table === "message_reports" &&
+        ["description", "reviewer_id"].includes(field)
       ) &&
       (!c.required || c.default != null)
     )
@@ -266,22 +310,41 @@ export function inspectSchema(
             : 2000
           : field === "display_name"
             ? 80
-            : field === "reason"
+            : field === "description"
               ? 1000
-              : field.endsWith("_id") || field === "social_version"
-                ? 36
-                : field === "kind" ||
-                    (table === "friendships" && field === "status")
-                  ? 16
-                  : 0;
+              : field === "evidence_excerpt"
+                ? 500
+                : field === "reason"
+                  ? table === "moderation_decisions"
+                    ? 500
+                    : 1000
+                  : field.endsWith("_id") || field === "social_version"
+                    ? 36
+                    : ["category", "outcome", "evidence_created_at"].includes(
+                          field,
+                        )
+                      ? 32
+                      : [
+                            "kind",
+                            "dm_policy",
+                            "report_type",
+                            "from_status",
+                            "to_status",
+                          ].includes(field) ||
+                          (["friendships", "message_reports"].includes(table) &&
+                            field === "status")
+                        ? 16
+                        : 0;
     if (minimum && capacity < minimum)
       throw new Error("Content column too short: " + table + "." + field);
     if (field === "status" && c.elements) {
       for (const v of table === "reports"
         ? ["open", "resolved", "dismissed"]
-        : table === "friendships"
-          ? ["pending", "accepted", "declined", "cancelled"]
-          : ["published", "hidden", "deleted"])
+        : table === "message_reports"
+          ? ["open", "under_review", "resolved"]
+          : table === "friendships"
+            ? ["pending", "accepted", "declined", "cancelled"]
+            : ["published", "hidden", "deleted"])
         if (!c.elements.includes(v))
           throw new Error("Unsupported status enum: " + table);
     }
@@ -313,7 +376,9 @@ export function inspectSchema(
     table === "post_reposts" ||
     table === "post_media" ||
     table === "friendships" ||
-    table === "dialogs"
+    table === "dialogs" ||
+    table === "message_reports" ||
+    table === "moderation_decisions"
   ) {
     const required =
       table === "post_reposts"
@@ -322,10 +387,14 @@ export function inspectSchema(
           ? [["post_id"], ["post_id", "position"]]
           : table === "dialogs"
             ? [["left_id"], ["right_id"]]
-            : [
-                ["requester_id", "status"],
-                ["recipient_id", "status"],
-              ];
+            : table === "message_reports"
+              ? [["status"], ["dialog_id"], ["reported_user_id"]]
+              : table === "moderation_decisions"
+                ? [["report_id"], ["reviewer_id"]]
+                : [
+                    ["requester_id", "status"],
+                    ["recipient_id", "status"],
+                  ];
     for (const columns of required) {
       if (
         !metadata.indexes?.some(

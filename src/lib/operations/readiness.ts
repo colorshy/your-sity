@@ -52,6 +52,43 @@ export async function verifyBackend(repo: Repository) {
           ),
         )
       : []),
+    ...(repo.supportsPreferences
+      ? [
+          repo.list("user_preferences", [{ field: "user_id", value: probe }], {
+            limit: 1,
+          }),
+        ]
+      : []),
+    ...(repo.supportsMessageReports
+      ? [
+          repo.list("message_reports", [{ field: "status", value: "open" }], {
+            limit: 1,
+            desc: true,
+          }),
+          repo.list("message_reports", [{ field: "dialog_id", value: probe }], {
+            limit: 1,
+          }),
+          repo.list(
+            "message_reports",
+            [{ field: "reported_user_id", value: probe }],
+            { limit: 1 },
+          ),
+        ]
+      : []),
+    ...(repo.supportsModerationHistory
+      ? [
+          repo.list(
+            "moderation_decisions",
+            [{ field: "report_id", value: probe }],
+            { limit: 1, desc: true },
+          ),
+          repo.list(
+            "moderation_decisions",
+            [{ field: "reviewer_id", value: probe }],
+            { limit: 1, desc: true },
+          ),
+        ]
+      : []),
     repo.list("post_likes", [{ field: "user_id", value: probe }], { limit: 1 }),
     repo.list("post_likes", [{ field: "post_id", value: probe }], { limit: 1 }),
     repo.list("bookmarks", [{ field: "user_id", value: probe }], {
