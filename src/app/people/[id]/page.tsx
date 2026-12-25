@@ -37,6 +37,9 @@ export default async function Page({
     if (error instanceof AccessError) notFound();
     throw error;
   }
+  const canMessage = service.repo.supportsMessages
+    ? await service.canMessagePeer(id)
+    : false;
   return (
     <Shell>
       <ProfileIdentity
@@ -55,11 +58,19 @@ export default async function Page({
           source="profile"
         />
       )}
-      {service.repo.supportsMessages && (
-        <Link href={"/messages/" + id}>
-          {t("Хабар жазу", "Написать сообщение")}
-        </Link>
-      )}
+      {service.repo.supportsMessages &&
+        (canMessage ? (
+          <Link href={"/messages/" + id}>
+            {t("Хабар жазу", "Написать сообщение")}
+          </Link>
+        ) : (
+          <div className="message-restricted-actions">
+            <span className="muted-label">
+              {t("Жаңа хабарлар шектелген", "Новые сообщения ограничены")}
+            </span>
+            <Link href={"/messages/" + id}>{t("Чатты ашу", "Открыть чат")}</Link>
+          </div>
+        ))}
       <AccountConnections service={service} targetId={id} />
       <h2>{t("Жазбалар мен репосттар", "Публикации и репосты")}</h2>
       <PostList posts={posts.slice(0, 20)} service={service} />

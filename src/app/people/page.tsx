@@ -75,11 +75,16 @@ export default async function Page({
                             : t("Достар тізімінде жоқ", "Не в друзьях")}
                     </p>
                   )}
-                  {service.repo.supportsMessages && (
-                    <Link href={"/messages/" + person.uid}>
-                      {t("Хабар жазу", "Написать сообщение")}
-                    </Link>
-                  )}
+                  {service.repo.supportsMessages &&
+                    (person.canMessage ? (
+                      <Link href={"/messages/" + person.uid}>
+                        {t("Хабар жазу", "Написать сообщение")}
+                      </Link>
+                    ) : (
+                      <span className="muted-label">
+                        {t("Хабарлар шектелген", "Сообщения ограничены")}
+                      </span>
+                    ))}
                 </li>
               ))}
             </ul>

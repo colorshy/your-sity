@@ -9,6 +9,7 @@ import { translator } from "@/lib/locale";
 import { Configuration, Notice, Shell } from "@/components/backend/shell";
 import { ProfileLink } from "@/components/backend/profile-identity";
 import { MessageComposer } from "@/components/backend/message-composer";
+import { MessageReportForm } from "@/components/backend/message-report-form";
 import { Submit } from "@/components/backend/submit";
 
 export default async function Page({
@@ -16,12 +17,12 @@ export default async function Page({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ before?: string; error?: string }>;
+  searchParams: Promise<{ before?: string; error?: string; message?: string }>;
 }) {
   if (!appwriteConfig()) return <Configuration />;
   const { service, user } = await requireResident();
   if (!service.repo.supportsMessages) notFound();
-  const [{ id }, { before, error }, { locale, t }] = await Promise.all([
+  const [{ id }, { before, error, message }, { locale, t }] = await Promise.all([
     params,
     searchParams,
     translator(),
@@ -48,7 +49,7 @@ export default async function Page({
       <Link href="/messages">{t("Барлық чат", "Все диалоги")}</Link>
       <h1>{t("Жеке чат", "Личный чат")}</h1>
       <ProfileLink uid={id} name={chat.peer.display_name} />
-      <Notice error={error} />
+      <Notice error={error} message={message} />
       <div className="header-actions">
         {chat.older && (
           <Link href={url + "?before=" + chat.older}>
@@ -75,10 +76,19 @@ export default async function Page({
                     {" · "}
                     {message.read
                       ? t("Оқылды", "Прочитано")
-                      : t("Чатқа жеткізілді", "Доставлено в чат")}
+                      : chat.receiptsShared
+                        ? t("Чатқа жеткізілді", "Доставлено в чат")
+                        : t("Жіберілді", "Отправлено")}
                   </>
                 )}
               </small>
+              {!message.mine && service.repo.supportsMessageReports && (
+                <MessageReportForm
+                  peerUid={id}
+                  messageId={message.id}
+                  locale={locale}
+                />
+              )}
             </li>
           ))}
         </ol>
@@ -94,10 +104,15 @@ export default async function Page({
           <input type="hidden" name="peer" value={id} />
           <input type="hidden" name="request" value={chat.readThrough} />
           <small>
-            {t(
-              "Жіберуші осы хабарға дейінгі барлық хабардың оқылғанын көреді, соның ішінде алдыңғы беттердегілер де.",
-              "Отправитель увидит, что вы прочитали все сообщения до этого включительно, в том числе на предыдущих страницах.",
-            )}
+            {chat.readReceiptsEnabled === false
+              ? t(
+                  "Оқу белгісі өз тізіміңіздегі оқылмаған хабар индикаторын тазартады, бірақ жіберушіге оқу күйін жібермейді.",
+                  "Отметка о прочтении очистит локальный индикатор непрочитанных сообщений, но не отправит статус прочтения отправителю.",
+                )
+              : t(
+                  "Жіберуші осы хабарға дейінгі барлық хабардың оқылғанын көреді, соның ішінде алдыңғы беттердегілер де.",
+                  "Отправитель увидит, что вы прочитали все сообщения до этого включительно, в том числе на предыдущих страницах.",
+                )}
           </small>
           <Submit>{t("Оқылды деп белгілеу", "Отметить прочитанным")}</Submit>
         </form>
@@ -130,8 +145,11 @@ export default async function Page({
           }}
         />
       ) : (
-        <p>
-          {t("Хабар жіберу қолжетімсіз.", "Отправка сообщений недоступна.")}
+        <p className="message-notice" role="status">
+          {t(
+            "Бұл пайдаланушыға жаңа хабар жіберу шектелген. Хат алмасу тарихы сақталды.",
+            "Отправка новых сообщений этому пользователю ограничена. История переписки сохранена.",
+          )}
         </p>
       )}
     </Shell>

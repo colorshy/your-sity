@@ -75,6 +75,12 @@ export default async function Page({
       <form action={signOut}>
         <Submit>{t("Аккаунттан шығу", "Выйти из аккаунта")}</Submit>
       </form>
+      <Link className="all-link privacy-link" href="/profile/privacy">
+        {t(
+          "Құпиялылық және бұғаттау баптаулары",
+          "Настройки приватности и блокировок",
+        )}
+      </Link>
       {service.isModerator() && (
         <Link className="all-link" href="/moderation">
           {t("Модерация", "Модерация")}
