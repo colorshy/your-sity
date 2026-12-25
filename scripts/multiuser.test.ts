@@ -905,7 +905,13 @@ test("resident search paginates visible city residents and projects viewer relat
   await alice.connection("bob", "follow", true);
   await bob.changeFriendship("alice", "send");
   assert.deepEqual((await alice.residentDirectory("bOb")).people, [
-    { uid: "bob", name: "Bob", following: true, friendship: "incoming" },
+    {
+      uid: "bob",
+      name: "Bob",
+      following: true,
+      friendship: "incoming",
+      canMessage: true,
+    },
   ]);
   assert.equal(
     (await bob.residentDirectory("Alice")).people[0].friendship,
@@ -923,4 +929,458 @@ test("resident search paginates visible city residents and projects viewer relat
   await bob.connection("alice", "block", true);
   assert.deepEqual((await alice.residentDirectory("Bob")).people, []);
   assert.deepEqual((await bob.residentDirectory("Alice")).people, []);
+});
+
+test("MVP 6.0 messaging preferences restrict new sends while preserving existing history", async () => {
+  const { repo, alice, bob } = await setup();
+  assert.deepEqual(await bob.preferences(), {
+    dm_policy: "everyone",
+    read_receipts: true,
+  });
+  await alice.sendMessage("bob", "Initial history", "req-init");
+  assert.equal((await alice.chat("bob")).canSend, true);
+
+  await bob.updatePreferences("friends", true);
+  assert.deepEqual(await bob.preferences(), {
+    dm_policy: "friends",
+    read_receipts: true,
+  });
+  const restrictedFriends = await alice.chat("bob");
+  assert.equal(restrictedFriends.canSend, false);
+  assert.deepEqual(
+    restrictedFriends.messages.map((m) => m.body),
+    ["Initial history"],
+  );
+  const dialogBefore = (await repo.list("dialogs"))[0];
+  await assert.rejects(alice.sendMessage("bob", "Should fail", "req-fail-1"));
+  assert.equal((await repo.list("messages")).length, 1);
+  assert.equal((await repo.list("notifications")).length, 1);
+  const dialogAfterFriends = (await repo.list("dialogs"))[0];
+  assert.equal(dialogAfterFriends.left_sent, dialogBefore.left_sent);
+  assert.equal(dialogAfterFriends.right_sent, dialogBefore.right_sent);
+
+  // Accepting friendship permits sending under friends policy.
+  await alice.changeFriendship("bob", "send");
+  const friendship = (await bob.friendship("alice"))!;
+  await bob.changeFriendship("alice", "accept", friendship.request_id);
+  assert.equal((await alice.chat("bob")).canSend, true);
+  await alice.sendMessage("bob", "Friend message", "req-friend");
+  assert.equal((await repo.list("messages")).length, 2);
+
+  // Nobody policy restricts even friends while preserving history.
+  await bob.updatePreferences("nobody", true);
+  const restrictedNobody = await alice.chat("bob");
+  assert.equal(restrictedNobody.canSend, false);
+  assert.deepEqual(
+    restrictedNobody.messages.map((m) => m.body),
+    ["Initial history", "Friend message"],
+  );
+  const dialogBeforeNobody = (await repo.list("dialogs"))[0];
+  const notificationsBeforeNobody = (await repo.list("notifications")).length;
+  await assert.rejects(alice.sendMessage("bob", "Blocked by nobody", "req-nobody"));
+  assert.equal((await repo.list("messages")).length, 2);
+  assert.equal((await repo.list("notifications")).length, notificationsBeforeNobody);
+  const dialogAfterNobody = (await repo.list("dialogs"))[0];
+  assert.equal(dialogAfterNobody.left_sent, dialogBeforeNobody.left_sent);
+  assert.equal(dialogAfterNobody.right_sent, dialogBeforeNobody.right_sent);
+
+  await assert.rejects(
+    bob.updatePreferences("invalid" as "everyone", true),
+  );
+  await bob.updatePreferences("everyone", true);
+  assert.equal((await alice.chat("bob")).canSend, true);
+});
+
+test("MVP 6.0 residentDirectory canMessage reflects preference without leaking dm_policy", async () => {
+  const { alice, bob } = await setup();
+  const entryEveryone = (await alice.residentDirectory("Bob")).people[0];
+  assert.deepEqual(Object.keys(entryEveryone).sort(), [
+    "canMessage",
+    "friendship",
+    "following",
+    "name",
+    "uid",
+  ].sort());
+  assert.equal(entryEveryone.canMessage, true);
+
+  await bob.updatePreferences("friends", true);
+  const entryFriendsNonFriend = (await alice.residentDirectory("Bob")).people[0];
+  assert.equal(entryFriendsNonFriend.canMessage, false);
+  assert.equal("dm_policy" in entryFriendsNonFriend, false);
+
+  await bob.updatePreferences("nobody", true);
+  const entryNobody = (await alice.residentDirectory("Bob")).people[0];
+  assert.equal(entryNobody.canMessage, false);
+  assert.equal("dm_policy" in entryNobody, false);
+  assert.deepEqual(entryNobody, entryFriendsNonFriend);
+
+  await bob.updatePreferences("friends", true);
+  await alice.changeFriendship("bob", "send");
+  const request = (await bob.friendship("alice"))!;
+  await bob.changeFriendship("alice", "accept", request.request_id);
+  const entryFriendAccepted = (await alice.residentDirectory("Bob")).people[0];
+  assert.equal(entryFriendAccepted.canMessage, true);
+  assert.equal("dm_policy" in entryFriendAccepted, false);
+});
+
+test("MVP 6.0 preference revocation racing with an in-flight send retries and denies cleanly", async () => {
+  const staged = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let paused = false;
+  class PausedOnMessage extends Memory {
+    override async create<K extends Table>(
+      table: K,
+      id: string,
+      data: Omit<Rows[K], keyof Base>,
+    ) {
+      const row = await super.create(table, id, data);
+      if (table === "messages" && !paused) {
+        paused = true;
+        staged.resolve();
+        await resume.promise;
+      }
+      return row;
+    }
+  }
+  const { repo, alice, bob } = await setup(new PausedOnMessage());
+  const send = assert.rejects(
+    alice.sendMessage("bob", "Racing pref revocation", "req-race-pref"),
+  );
+  await staged.promise;
+  try {
+    await bob.updatePreferences("nobody", true);
+  } finally {
+    resume.resolve();
+  }
+  await send;
+  assert.deepEqual(await repo.list("dialogs"), []);
+  assert.deepEqual(await repo.list("messages"), []);
+  assert.deepEqual(await repo.list("notifications"), []);
+});
+
+test("MVP 6.0 friendship removal racing with an in-flight send under friends mode denies cleanly", async () => {
+  const staged = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let paused = false;
+  class PausedOnMessage extends Memory {
+    override async create<K extends Table>(
+      table: K,
+      id: string,
+      data: Omit<Rows[K], keyof Base>,
+    ) {
+      const row = await super.create(table, id, data);
+      if (table === "messages" && !paused) {
+        paused = true;
+        staged.resolve();
+        await resume.promise;
+      }
+      return row;
+    }
+  }
+  const { repo, alice, bob } = await setup(new PausedOnMessage());
+  await bob.updatePreferences("friends", true);
+  await alice.changeFriendship("bob", "send");
+  const friendship = (await bob.friendship("alice"))!;
+  await bob.changeFriendship("alice", "accept", friendship.request_id);
+  const notificationsBefore = (await repo.list("notifications")).length;
+
+  const send = assert.rejects(
+    alice.sendMessage("bob", "Racing unfriend", "req-race-unfriend"),
+  );
+  await staged.promise;
+  try {
+    await bob.changeFriendship("alice", "remove", friendship.request_id);
+  } finally {
+    resume.resolve();
+  }
+  await send;
+  assert.deepEqual(await repo.list("dialogs"), []);
+  assert.deepEqual(await repo.list("messages"), []);
+  assert.equal((await repo.list("notifications")).length, notificationsBefore);
+});
+
+test("MVP 6.0 read receipts are reciprocal while local unread clearing still works", async () => {
+  const { alice, bob } = await setup();
+  await bob.updatePreferences("everyone", false);
+  await alice.sendMessage("bob", "Hidden receipt message", "req-rr-1");
+
+  const bobChatBefore = await bob.chat("alice");
+  assert.equal(bobChatBefore.readReceiptsEnabled, false);
+  assert.equal(bobChatBefore.receiptsShared, false);
+  assert.equal((await bob.dialogs())[0].unread, true);
+  assert.ok(bobChatBefore.readThrough);
+
+  await bob.readMessages("alice", bobChatBefore.readThrough!);
+  assert.equal((await bob.dialogs())[0].unread, false);
+  assert.equal((await bob.chat("alice")).readThrough, null);
+
+  const aliceChatHidden = await alice.chat("bob");
+  assert.equal(aliceChatHidden.receiptsShared, false);
+  assert.equal(aliceChatHidden.messages[0].read, false);
+
+  // Re-enabling restores receipt visibility for previously read messages.
+  await bob.updatePreferences("everyone", true);
+  const aliceChatRestored = await alice.chat("bob");
+  assert.equal(aliceChatRestored.receiptsShared, true);
+  assert.equal(aliceChatRestored.messages[0].read, true);
+
+  // Sender disabling read_receipts also suppresses reciprocal receipt visibility.
+  await alice.updatePreferences("everyone", false);
+  assert.equal((await alice.chat("bob")).receiptsShared, false);
+  assert.equal((await alice.chat("bob")).messages[0].read, false);
+});
+
+test("MVP 6.0 blockedAndMutedUsers returns separated display-name-only lists", async () => {
+  const { repo, alice } = await setup();
+  await repo.create("profiles", "carol", {
+    user_id: "carol",
+    display_name: "Carol",
+    city_id: "shymkent",
+    locale: "ru",
+    onboarded: true,
+  });
+  await repo.create("profiles", "outsider", {
+    user_id: "outsider",
+    display_name: "Outsider",
+    city_id: "other-city",
+    locale: "ru",
+    onboarded: true,
+  });
+  await repo.create("profiles", "ghost", {
+    user_id: "ghost",
+    display_name: "Ghost",
+    city_id: "shymkent",
+    locale: "ru",
+    onboarded: false,
+  });
+
+  await alice.connection("bob", "block", true);
+  await alice.connection("carol", "mute", true);
+  await repo.create("connections", "raw-outsider", {
+    user_id: "alice",
+    target_id: "outsider",
+    kind: "block",
+  });
+  await repo.create("connections", "raw-ghost", {
+    user_id: "alice",
+    target_id: "ghost",
+    kind: "mute",
+  });
+
+  const lists = await alice.blockedAndMutedUsers();
+  assert.deepEqual(lists, {
+    blocked: [{ uid: "bob", name: "Bob" }],
+    muted: [{ uid: "carol", name: "Carol" }],
+  });
+  assert.deepEqual(Object.keys(lists.blocked[0]).sort(), ["name", "uid"]);
+  assert.deepEqual(Object.keys(lists.muted[0]).sort(), ["name", "uid"]);
+
+  await alice.connection("bob", "block", false);
+  await alice.connection("carol", "mute", false);
+  assert.deepEqual(await alice.blockedAndMutedUsers(), {
+    blocked: [],
+    muted: [],
+  });
+});
+
+test("MVP 6.0 message reporting minimizes excerpt, deduplicates, enforces authorization, and survives post-block reporting", async () => {
+  const { repo, alice, bob } = await setup();
+  const charlie = new CityService(repo, { id: "charlie", name: "Charlie" });
+  await charlie.onboard("Charlie", "shymkent", [], "ru");
+
+  const longBody = "X".repeat(650);
+  await alice.sendMessage("bob", longBody, "req-long-msg");
+  const msg = (await bob.chat("alice")).messages[0];
+
+  // Rejects own message, foreign participant, invalid category, oversized description.
+  await assert.rejects(alice.reportMessage("bob", msg.id, "spam", "Self"));
+  await assert.rejects(charlie.reportMessage("alice", msg.id, "spam", "Foreign"));
+  await assert.rejects(bob.reportMessage("alice", msg.id, "invalid", "Bad cat"));
+  await assert.rejects(
+    bob.reportMessage("alice", msg.id, "spam", "D".repeat(1001)),
+  );
+
+  // Legitimate incoming message report minimizes excerpt <= 500 chars.
+  const first = await bob.reportMessage("alice", msg.id, "spam", "  Unsolicited  ");
+  assert.equal(first.duplicate, false);
+  const stored = await repo.get("message_reports", first.id);
+  assert.ok(stored);
+  assert.equal(stored.evidence_excerpt.length, 500);
+  assert.equal(stored.evidence_excerpt.endsWith("..."), true);
+  assert.equal(stored.evidence_excerpt, "X".repeat(497) + "...");
+  assert.equal(stored.description, "Unsolicited");
+  assert.equal(stored.status, "open");
+  assert.equal(stored.reviewer_id, null);
+
+  // Idempotent duplicate retry returns duplicate: true with strictly 1 row.
+  const second = await bob.reportMessage("alice", msg.id, "harassment", "Retry");
+  assert.equal(second.id, first.id);
+  assert.equal(second.duplicate, true);
+  assert.equal((await repo.list("message_reports")).length, 1);
+
+  // Reporting a different incoming message after blocking sender still works and preserves evidence.
+  await alice.sendMessage("bob", "Short abusive message", "req-short-msg");
+  const secondMsg = (await bob.chat("alice")).messages.find(
+    (m) => m.body === "Short abusive message",
+  )!;
+  await bob.connection("alice", "block", true);
+  const postBlockReport = await bob.reportMessage(
+    "alice",
+    secondMsg.id,
+    "threats",
+    "Reported after blocking",
+  );
+  assert.equal(postBlockReport.duplicate, false);
+  const postBlockRow = await repo.get("message_reports", postBlockReport.id);
+  assert.equal(postBlockRow?.evidence_excerpt, "Short abusive message");
+  assert.equal((await repo.list("message_reports")).length, 2);
+});
+
+test("MVP 6.0 moderation dashboard enforces roles, transitions, concurrency conflicts, audit trail, filters and pagination", async () => {
+  const { repo, alice, bob } = await setup();
+  const mod1 = new CityService(repo, { id: "mod1", name: "Mod One" }, [
+    "mod1",
+    "mod2",
+  ]);
+  const mod2 = new CityService(repo, { id: "mod2", name: "Mod Two" }, [
+    "mod1",
+    "mod2",
+  ]);
+  await mod1.onboard("Mod One", "shymkent", [], "ru");
+  await mod2.onboard("Mod Two", "shymkent", [], "ru");
+
+  // Prepare post report, comment report, and message report.
+  const post = await alice.createPost("events", "Reported post");
+  await bob.membership("events", true);
+  const comment = await alice.createComment(post.id, "Reported comment");
+  await bob.report(post.id, "Post spam reason");
+  await bob.report(post.id, "Comment abuse reason", comment.id);
+  const postReportRow = (await repo.list("reports")).find((r) => !r.comment_id)!;
+  const commentReportRow = (await repo.list("reports")).find(
+    (r) => r.comment_id === comment.id,
+  )!;
+
+  await alice.sendMessage("bob", "Suspicious scam link", "req-scam");
+  const msg = (await bob.chat("alice")).messages[0];
+  const msgReport = await bob.reportMessage(
+    "alice",
+    msg.id,
+    "scam",
+    "Asked for transfer",
+  );
+
+  // Non-moderator denial on all moderation methods.
+  await assert.rejects(bob.moderationQueue());
+  await assert.rejects(bob.claimMessageReport(msgReport.id));
+  await assert.rejects(bob.resolveMessageReport(msgReport.id, "warn", "No auth"));
+  await assert.rejects(bob.resolveReport(postReportRow.id, "dismiss", "No auth"));
+  await assert.rejects(bob.moderationHistory());
+
+  // Claim message report: open -> under_review.
+  await mod1.claimMessageReport(msgReport.id);
+  const claimed = await repo.get("message_reports", msgReport.id);
+  assert.equal(claimed?.status, "under_review");
+  assert.equal(claimed?.reviewer_id, "mod1");
+
+  // Second moderator cannot re-claim or resolve a case owned by mod1.
+  await assert.rejects(mod2.claimMessageReport(msgReport.id));
+  await assert.rejects(
+    mod2.resolveMessageReport(msgReport.id, "dismiss", "Trying to steal case"),
+  );
+
+  // Mod1 resolves claimed case: under_review -> resolved.
+  await mod1.resolveMessageReport(
+    msgReport.id,
+    "uphold",
+    "Confirmed phishing attempt",
+  );
+  const resolvedMsg = await repo.get("message_reports", msgReport.id);
+  assert.equal(resolvedMsg?.status, "resolved");
+  assert.equal(resolvedMsg?.reviewer_id, "mod1");
+
+  // Neither moderator can re-claim or overwrite resolved case.
+  await assert.rejects(mod1.claimMessageReport(msgReport.id));
+  await assert.rejects(
+    mod1.resolveMessageReport(msgReport.id, "dismiss", "Overwrite attempt"),
+  );
+  await assert.rejects(
+    mod2.resolveMessageReport(msgReport.id, "warn", "Overwrite attempt"),
+  );
+
+  // Resolve post & comment reports and verify moderation_decisions audit rows.
+  await mod2.resolveReport(postReportRow.id, "hide", "Violates city rules");
+  await mod2.resolveReport(commentReportRow.id, "dismiss", "No violation found");
+
+  const history = await mod1.moderationHistory();
+  assert.equal(history.more, false);
+  assert.equal(history.items.length, 4);
+  assert.deepEqual(
+    history.items.map((h) => [h.report_type, h.from_status, h.to_status, h.outcome]),
+    [
+      ["comment", "open", "dismissed", "dismiss"],
+      ["post", "open", "resolved", "hide"],
+      ["message", "under_review", "resolved", "uphold"],
+      ["message", "open", "under_review", "claimed"],
+    ],
+  );
+  assert.equal(history.items[0].reviewer_name, "Mod Two");
+  assert.equal(history.items[2].reviewer_name, "Mod One");
+
+  // Verify moderationQueue filters (type, status, category) and pagination.
+  for (let i = 0; i < 22; i++) {
+    await alice.sendMessage("bob", "Spam wave " + i, "req-wave-" + i);
+    const waveMsg = (await bob.chat("alice")).messages.find(
+      (m) => m.body === "Spam wave " + i,
+    )!;
+    await bob.reportMessage("alice", waveMsg.id, "spam", "Wave " + i);
+  }
+  const openPage1 = await mod1.moderationQueue({
+    type: "message",
+    status: "open",
+    category: "spam",
+    page: 1,
+  });
+  const openPage2 = await mod1.moderationQueue({
+    type: "message",
+    status: "open",
+    category: "spam",
+    page: 2,
+  });
+  assert.equal(openPage1.items.length, 20);
+  assert.equal(openPage1.more, true);
+  assert.equal(openPage2.items.length, 2);
+  assert.equal(openPage2.more, false);
+  assert.ok(
+    openPage1.items.every(
+      (i) => i.report_type === "message" && i.status === "open" && i.category === "spam",
+    ),
+  );
+
+  const resolvedScam = await mod1.moderationQueue({
+    type: "message",
+    status: "resolved",
+    category: "scam",
+  });
+  assert.equal(resolvedScam.items.length, 1);
+  assert.equal(resolvedScam.items[0].id, msgReport.id);
+
+  const resolvedPosts = await mod1.moderationQueue({
+    type: "post",
+    status: "resolved",
+  });
+  assert.equal(resolvedPosts.items.length, 1);
+  assert.equal(resolvedPosts.items[0].id, postReportRow.id);
+
+  const dismissedComments = await mod1.moderationQueue({
+    type: "comment",
+    status: "dismissed",
+  });
+  assert.equal(dismissedComments.items.length, 1);
+  assert.equal(dismissedComments.items[0].id, commentReportRow.id);
+
+  const allUnderReview = await mod1.moderationQueue({
+    type: "all",
+    status: "under_review",
+  });
+  assert.equal(allUnderReview.items.length, 0);
 });

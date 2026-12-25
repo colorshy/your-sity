@@ -10,7 +10,12 @@ import {
   seedRows,
   type BootstrapSnapshot,
 } from "../src/lib/migrations/isolated-bootstrap";
-import { fields, tables, type TableMetadata } from "../src/lib/appwrite/schema";
+import {
+  fields,
+  tables,
+  tablesForProject,
+  type TableMetadata,
+} from "../src/lib/appwrite/schema";
 import { mediaBucket, maxImageBytes } from "../src/lib/appwrite/media-limits";
 function tableMeta(table: (typeof tables)[number]): TableMetadata {
   const definition = definitions[table];
@@ -54,18 +59,66 @@ function complete(): BootstrapSnapshot {
     ),
   };
 }
-test("empty isolated project plans database, 16 tables, bucket and deterministic seeds", () => {
+test("empty isolated project plans database, 19 tables, bucket and deterministic seeds", () => {
   const operations = planIsolatedBootstrap({ tables: [], rows: {} });
   assert.equal(
     operations.filter((x) => x.startsWith("create-table:")).length,
-    16,
+    19,
   );
   assert.equal(operations.filter((x) => x.startsWith("create-row:")).length, 8);
   assert.ok(operations.includes("create-database:" + isolatedDatabase));
   assert.ok(operations.includes("create-bucket:" + mediaBucket));
   assert.deepEqual(planIsolatedBootstrap(complete()), []);
-  assert.equal(Object.keys(fields).length, 16);
+  assert.equal(Object.keys(fields).length, 19);
+  assert.equal(tablesForProject(true).length, 19);
+  const sharedTables = tablesForProject(false);
+  assert.equal(sharedTables.length, 13);
+  for (const isolatedOnly of [
+    "friendships",
+    "dialogs",
+    "messages",
+    "user_preferences",
+    "message_reports",
+    "moderation_decisions",
+  ]) {
+    assert.equal(sharedTables.includes(isolatedOnly as (typeof tables)[number]), false);
+  }
   assert.equal(isolatedProject, "6ab4b121002386b3d769");
+});
+test("MVP 6.0 dry-run delta from a 16-table MVP 5.9 lab plans exactly 3 tables", () => {
+  const snapshot = complete();
+  const mvp6Tables = [
+    "user_preferences",
+    "message_reports",
+    "moderation_decisions",
+  ];
+  const added = snapshot.tables.filter((table) =>
+    mvp6Tables.includes(table.$id),
+  );
+  assert.equal(added.length, 3);
+  snapshot.tables = snapshot.tables.filter(
+    (table) => !mvp6Tables.includes(table.$id),
+  );
+  assert.equal(snapshot.tables.length, 16);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), [
+    "create-table:user_preferences",
+    "create-table:message_reports",
+    "create-table:moderation_decisions",
+  ]);
+  snapshot.tables.push(...added);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), []);
+
+  const messageReports = snapshot.tables.find(
+    (table) => table.$id === "message_reports",
+  )!;
+  messageReports.$permissions = ['read("users")'];
+  assert.throws(() => planIsolatedBootstrap(snapshot), /Unsafe table policy/);
+  messageReports.$permissions = [];
+  messageReports.indexes!.pop();
+  assert.throws(
+    () => planIsolatedBootstrap(snapshot),
+    /Required index missing/,
+  );
 });
 test("MVP 5.5 adds only the private friendships table to the provisioned lab", () => {
   const snapshot = complete();

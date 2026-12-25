@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   auditDeploymentTarget,
   deploymentTarget,
@@ -270,4 +272,15 @@ test("all eight bindings require a unique branch-only Preview override", () => {
       ]);
     }
   }
+});
+
+test("live permissions spec targets isolatedProjectId and never hardcodes shared your-city header", () => {
+  const spec = readFileSync(
+    join(process.cwd(), "live-tests", "permissions.spec.ts"),
+    "utf8",
+  );
+  assert.match(spec, /import\s+\{\s*isolatedProjectId\s*\}\s+from\s+"\.\.\/src\/lib\/appwrite\/config"/);
+  assert.match(spec, /"X-Appwrite-Project":\s*isolatedProjectId/);
+  assert.equal(spec.includes('"X-Appwrite-Project": "your-city"'), false);
+  assert.equal(spec.includes("'X-Appwrite-Project': 'your-city'"), false);
 });

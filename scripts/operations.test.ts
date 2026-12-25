@@ -194,6 +194,62 @@ test("readiness validates all existing community IDs and query plans without mut
     ].sort(),
   );
 });
+test("readiness probes all isolated capability tables when flags are enabled", async () => {
+  const calls: string[] = [];
+  const ids = [
+    "drivers",
+    "discounts",
+    "city-news",
+    "students",
+    "neighborhoods",
+    "events",
+    "marketplace",
+  ];
+  const repo = {
+    supportsFriendships: true,
+    supportsMessages: true,
+    supportsPreferences: true,
+    supportsMessageReports: true,
+    supportsModerationHistory: true,
+    get: async () => ({ id: "shymkent" }),
+    list: async (table: string) => {
+      calls.push(table);
+      return table === "communities" ? ids.map((id) => ({ id })) : [];
+    },
+  } as unknown as Repository;
+  await verifyBackend(repo);
+  assert.deepEqual(
+    calls.sort(),
+    [
+      "bookmarks",
+      "comments",
+      "comments",
+      "comments",
+      "communities",
+      "community_memberships",
+      "connections",
+      "connections",
+      "dialogs",
+      "dialogs",
+      "friendships",
+      "friendships",
+      "message_reports",
+      "message_reports",
+      "message_reports",
+      "messages",
+      "moderation_decisions",
+      "moderation_decisions",
+      "notifications",
+      "post_likes",
+      "post_likes",
+      "posts",
+      "posts",
+      "profiles",
+      "reports",
+      "user_preferences",
+    ].sort(),
+  );
+});
 test("readiness cannot succeed when required backend data or indexes are missing", async () => {
   await assert.rejects(
     verifyBackend({ get: async () => null } as unknown as Repository),

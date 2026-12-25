@@ -30,3 +30,21 @@ Safety and Operations must name a queue owner and backup, define escalation and 
 | Safety and Operations | Approve participant guidance, reporting contact, reviewer coverage, incident owner and a procedure to pause invitations and handle existing cases. Record a go or hold decision with the evidence and outstanding issues. |
 
 The legacy direct-access checks in `live-tests/permissions.spec.ts` currently specify the original Appwrite project. Before running the hosted suite, bind every direct request to the verified isolated project and test the guard locally. Stop hosted acceptance if identity or isolation cannot be established. Record sanitized evidence against the tested revision. Require separate authorization for publishing code, deployment or cloud changes.
+
+## 5. Local MVP 6.0 implementation status (pending hosted approval)
+
+Implemented locally on `feat/mvp-5-social-feed` from baseline `a95949ae627e2755f736f810669fab040803ae80`:
+
+- **Messaging & read-receipt preferences (`/profile/privacy`):** Server-private `user_preferences` table (`everyone` / `friends` / `nobody`, default `everyone`; `read_receipts` boolean, default `true`). Changing preferences calls `fenceParticipants([])` so concurrent sends conflict cleanly and recheck eligibility inside `messageTransaction()`. Existing conversation history stays readable when `canSend === false`. Directory (`/people`) and profile (`/people/[id]`) surface neutral restricted status without leaking which private policy was selected. Reciprocal `read_receipts` hides outgoing read statuses when either participant opts out while still allowing local unread clearing.
+- **Blocked & muted user management (`/profile/privacy`):** Separated `Blocked Users` (`unblockResident`) and `Muted Users` (`unmuteResident`) lists using display-name-only projections.
+- **Minimized message reporting (`MessageReportForm` in `/messages/[id]`):** Incoming messages only; deterministic idempotent IDs; explicit privacy disclosure before submission; stores only a single message excerpt truncated to 500 characters (`evidence_excerpt`) plus timestamp, category (`spam`/`harassment`/`threats`/`scam`/`other`) and optional description (<=1000 chars). Reporting remains available after blocking. Blocking is kept separate. Message bodies are never logged or shown in notifications or queue previews.
+- **Moderation dashboard & audit trail (`/moderation`):** Unified queue filtered by `type`, `status` and `category` with pagination; content reports (`post`/`comment`) retain `hide`/`dismiss`; message reports keep evidence collapsed inside `<details>`, support `open -> under_review` (`claimMessageReport`) and `open|under_review -> resolved` (`resolveMessageReport`, outcomes `uphold`/`warn`/`dismiss`, required reason 5–500 chars) with conflict checks preventing another moderator from overwriting a claimed/resolved case. Both content and message transitions append to `moderation_decisions`.
+- **Preserved MVP 5.9 navigation & directory:** 5-item mobile bottom navigation (`AppNav`) and `/people` directory search/pagination remain intact.
+- **Isolated live-test guard:** `live-tests/permissions.spec.ts` now uses `isolatedProjectId` instead of hardcoded `"your-city"` and covers all 6 isolated private tables.
+
+### Retention & privacy requirements required BEFORE hosted release
+
+1. Approve maximum retention window and deletion job for `message_reports.evidence_excerpt` after `status = "resolved"` (recommended: purge excerpt after 90 days while keeping anonymized outcome metadata if legally permitted).
+2. Approve whether reporter deletion/account closure erases `description` and `evidence_excerpt` immediately or retains them until open investigation closure.
+3. Confirm reviewer queue owner, backup, SLA response times, user notice/appeal workflow and Kazakhstan data-residency compliance before inviting real residents.
+4. Confirm whether message reports can trigger automated account restrictions/quotas (deferred to MVP 6.1).

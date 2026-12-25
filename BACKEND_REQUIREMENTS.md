@@ -199,3 +199,36 @@ the columns and indexes to become available, then require an empty dry-run and
 verify `/api/ready` on the isolated protected Preview. Verify that direct
 Appwrite access denies both anonymous and ordinary sessions and test real
 transactions with authorized disposable accounts.
+
+## MVP 6.0 — isolated safety, privacy and moderation proposal (NOT APPLIED)
+
+Target only the isolated Frankfurt project `6ab4b121002386b3d769` and database
+`your_city_db`. **No cloud migration has been run in this task.** Obtain separate
+approval before applying. On a complete 16-table MVP 5.9 database, the bootstrap
+dry-run must return exactly three operations: `create-table:user_preferences`,
+`create-table:message_reports` and `create-table:moderation_decisions`. The shared
+`your-city` project remains pinned at 13 tables via `tablesForProject(false)` and
+requires no schema change or backfill.
+
+| Table                  | Required columns (no defaults unless noted)                                                                                                                                                                                                                                                                                                                                                                                             | Indexes                                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `user_preferences`     | `user_id` string (36, req), `dm_policy` string (16, req: `everyone`/`friends`/`nobody`), `read_receipts` boolean (req)                                                                                                                                                                                                                                                                                                                   | Unique `yc_prefs_user` (`user_id`)                                                                                       |
+| `message_reports`      | `dialog_id` string (36, req), `message_id` string (36, req), `reporter_id` string (36, req), `reported_user_id` string (36, req), `category` string (32, req: `spam`/`harassment`/`threats`/`scam`/`other`), `description` string (1000, optional/null), `evidence_excerpt` string (500, req), `evidence_created_at` string (32, req), `status` string (16, req: `open`/`under_review`/`resolved`), `reviewer_id` string (36, optional/null) | Key `yc_msg_reports_queue` (`status`), key `yc_msg_reports_dialog` (`dialog_id`), key `yc_msg_reports_reported` (`reported_user_id`) |
+| `moderation_decisions` | `report_type` string (16, req: `post`/`comment`/`message`), `report_id` string (36, req), `reviewer_id` string (36, req), `from_status` string (16, req), `to_status` string (16, req), `outcome` string (32, req: `claimed`/`hide`/`dismiss`/`warn`/`uphold`), `reason` string (500, req)                                                                                                                                                | Key `yc_mod_decisions_report` (`report_id`), key `yc_mod_decisions_reviewer` (`reviewer_id`)                             |
+
+All three tables are enabled with empty permissions (`[]`) and `rowSecurity=false`
+(trusted-server-only). Row IDs: `user_preferences` uses `$id = user_id` (absent
+row defaults on the server to `dm_policy="everyone"`, `read_receipts=true`);
+`message_reports` uses deterministic `membershipId(reporter_id, JSON.stringify(["msg_report", dialog_id, message_id]))`
+for idempotent retries; `moderation_decisions` uses generated IDs as an append-only
+audit trail.
+
+Before applying to the isolated lab:
+1. Approve retention, expiry and deletion rules for `evidence_excerpt` (single
+   reported message truncated to 500 chars) and `moderation_decisions`.
+2. Run read-only `npm run mvp5:bootstrap` (or `-- --snapshot <lab.json>`) and
+   verify exactly the three `create-table:*` operations above with zero drift.
+3. Only after separate approval, apply via `npm run mvp5:bootstrap -- --isolated --apply`,
+   wait for all columns/indexes to become available, require an empty dry-run,
+   and verify `/api/ready` plus direct-access denial for anonymous and ordinary
+   sessions using `live-tests/permissions.spec.ts` (now bound to `isolatedProjectId`).

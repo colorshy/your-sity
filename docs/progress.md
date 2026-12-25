@@ -686,3 +686,32 @@ in 9.5 minutes across tablet, desktop and mobile. Hosted acceptance remains
 pending. Before hosted testing, correct the original project binding in
 live-tests/permissions.spec.ts and verify isolation. No schema operation is
 required to import the source handoff.
+
+## MVP 6.0 — messaging preferences, reporting, moderation and privacy UX
+
+Imported verified `my-city-mvp59.bundle` (SHA-256 `0680f81b3abe8a258b0373ee427f83993a3f2efdaac2c5f8139d9660ccdcb803`) on `feat/mvp-5-social-feed` at HEAD `a95949ae627e2755f736f810669fab040803ae80`. All MVP 5.7.1–5.9 functionality (including 5-item mobile navigation and `/people` directory) is preserved.
+
+Implemented locally (no push, deployment, cloud migration or Production change):
+
+- **Three isolated-only schema definitions (proposal, unapplied):** `user_preferences`, `message_reports` and `moderation_decisions` added to `schema.ts`, `types.ts`, `store.ts`, `isolated-bootstrap.ts` and `readiness.ts`. Shared project `your-city` remains at 13 tables; isolated contract expands from 16 to 19 tables with dry-run delta returning exactly 3 `create-table` ops.
+- **Privacy & messaging preferences (`/profile/privacy`):** `dm_policy` (`everyone` / `friends` / `nobody`, default `everyone`), reciprocal `read_receipts` toggle (default `true`), preserved conversation history when restricted, participant transaction fencing on preference updates, neutral restricted UX on `/people`, `/people/[id]` and `/messages/[id]`, and dedicated Blocked/Muted user management with RU/KK parity.
+- **Minimized message reporting (`MessageReportForm`):** Incoming message reports with category, optional description, explicit evidence disclosure, deterministic idempotency, single-message excerpt capped at 500 chars, post-block reporting enabled, and zero body logging.
+- **Moderation dashboard (`/moderation`):** Unified queue with `type`, `status` and `category` filters, collapsed evidence disclosure, `claimMessageReport` (`open -> under_review`), `resolveMessageReport` (`uphold`/`warn`/`dismiss` with required reason), backward-compatible `resolveReport` audit recording, and append-only `moderation_decisions` history with pagination.
+- **Live-test isolation fix:** `live-tests/permissions.spec.ts` now targets `isolatedProjectId` (no hardcoded `"your-city"`) and checks all isolated private tables.
+
+Local verification on Windows (Node `v22.22.2`, system Chrome via `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`):
+
+- `npm run lint`: passed (0 errors, 0 warnings).
+- `npm run typecheck`: passed (0 errors).
+- `npm run build`: passed (Next.js 16.4.6 Turbopack, 26/26 pages).
+- `npm run test:security`: 33/33 passed.
+- `npm run test:social`: 54/54 passed.
+- `npm run test:multiuser`: 37/37 passed.
+- `npm run test:migration`: 11/11 passed.
+- `npm run test:operations`: 15/15 passed.
+- `npm run test:deployment`: 13/13 passed.
+- `npm run test:bootstrap`: 9/9 passed.
+- `npx playwright test tests/mvp6-safety.spec.ts --reporter=list`: 3/3 passed (`tablet`, `desktop`, `mobile`, 2.7m).
+- Full Playwright (`npm test -- --reporter=list`): 90 passed / 3 failed / 0 skipped (17.4m). All 3 failures are pre-existing Windows dev-server `read ECONNRESET` errors in `tests/mvp5-media.spec.ts` on 404 paths of `GET /api/media/[id]` (reproduced identically prior to MVP 6.0 on SHA `445e6c0`; zero MVP 6.0 or MVP 5.8/5.9 regressions).
+
+Hosted release gates remain pending: retention/expiry approval for `message_reports`, Node `24.x` rerun, approved 3-table isolated migration in `6ab4b121002386b3d769`, Vercel/Appwrite readback, `/api/ready` verification, and hosted multi-account acceptance.
