@@ -236,10 +236,11 @@ export class CityService {
     desc = false,
   ): Promise<Rows[K][]> {
     const result: Rows[K][] = [];
-    for (let offset = 0; offset < 1000; offset += 100) {
+    // Deleting a previously seen connection must not shift a block past the next page.
+    while (result.length < 1000) {
       const batch = await this.repo.list(table, filters, {
         limit: 100,
-        offset,
+        after: result.at(-1)?.id,
         desc,
       });
       result.push(...batch);
@@ -718,7 +719,27 @@ export class CityService {
     if (!this.repo.supportsMessages) throw new AccessError();
     const peer = await this.target(uid);
     if (writing) await this.fenceParticipants([uid]);
-    if ((await this.hiddenAuthors()).has(uid)) throw new AccessError();
+    const [outgoing, incoming] = await Promise.all([
+      this.repo.list(
+        "connections",
+        [
+          { field: "user_id", value: this.actor.id },
+          { field: "target_id", value: uid },
+          { field: "kind", value: ["mute", "block"] },
+        ],
+        { limit: 1 },
+      ),
+      this.repo.list(
+        "connections",
+        [
+          { field: "user_id", value: uid },
+          { field: "target_id", value: this.actor.id },
+          { field: "kind", value: "block" },
+        ],
+        { limit: 1 },
+      ),
+    ]);
+    if (outgoing.length || incoming.length) throw new AccessError();
     return peer;
   }
   private async dialogBetween(uid: string) {
@@ -776,7 +797,14 @@ export class CityService {
     const { dialog } = await this.dialogBetween(uid);
     const canSend = true;
     if (!dialog) {
-      return { peer, canSend, messages: [], older: null, readThrough: null };
+      return {
+        peer,
+        canSend,
+        lastSent: 0,
+        messages: [],
+        older: null,
+        readThrough: null,
+      };
     }
     const latest = Math.max(dialog.left_sent, dialog.right_sent);
     const end = before === undefined ? latest : Math.min(latest, before - 1);
@@ -810,6 +838,8 @@ export class CityService {
     return {
       peer,
       canSend,
+      lastSent:
+        dialog.left_id === this.actor.id ? dialog.left_sent : dialog.right_sent,
       messages,
       older: start > 1 ? start : null,
       readThrough,
@@ -905,6 +935,78 @@ export class CityService {
         this.actor.id === dialog.left_id ? "left_read" : "right_read";
       await repo.update("dialogs", dialog.id, { [field]: message.sequence });
     });
+  }
+  async residentDirectory(query = "", page = 1) {
+    const resident = await this.resident();
+    const needle = query.trim().normalize("NFC").toLowerCase();
+    if (needle.length > 80) throw new AccessError("Invalid search");
+    const [profiles, hidden] = await Promise.all([
+      this.allRows("profiles", [{ field: "city_id", value: resident.city_id }]),
+      this.hiddenAuthors(),
+    ]);
+    const matches = profiles
+      .filter(
+        (p) =>
+          p.onboarded &&
+          p.user_id !== this.actor.id &&
+          validId(p.user_id) &&
+          !hidden.has(p.user_id) &&
+          p.display_name.normalize("NFC").toLowerCase().includes(needle),
+      )
+      .sort(
+        (a, b) =>
+          a.display_name.localeCompare(b.display_name, "kk") ||
+          a.user_id.localeCompare(b.user_id),
+      );
+    const offset = pageOffset(page);
+    const visible = matches.slice(offset, offset + 20);
+    const ids = visible.map((p) => p.user_id);
+    const [follows, friendships] = await Promise.all([
+      ids.length
+        ? this.repo.list(
+            "connections",
+            [
+              { field: "user_id", value: this.actor.id },
+              { field: "target_id", value: ids },
+              { field: "kind", value: "follow" },
+            ],
+            { limit: 20 },
+          )
+        : [],
+      this.repo.supportsFriendships
+        ? this.rowsByIds(
+            "friendships",
+            "id",
+            ids.map((uid) => friendshipId(this.actor.id, uid)),
+          )
+        : [],
+    ]);
+    return {
+      more: matches.length > offset + 20,
+      people: visible.map((p) => {
+        const row = friendships.find(
+          (r) =>
+            activeFriendship(r) &&
+            ((r.requester_id === this.actor.id &&
+              r.recipient_id === p.user_id) ||
+              (r.recipient_id === this.actor.id &&
+                r.requester_id === p.user_id)),
+        );
+        return {
+          uid: p.user_id,
+          name: p.display_name,
+          following: follows.some((f) => f.target_id === p.user_id),
+          friendship:
+            row?.status === "accepted"
+              ? "accepted"
+              : row?.requester_id === this.actor.id
+                ? "outgoing"
+                : row
+                  ? "incoming"
+                  : "none",
+        };
+      }),
+    };
   }
   async friendship(uid: string) {
     if (!this.repo.supportsFriendships) throw new AccessError();

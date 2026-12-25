@@ -101,23 +101,20 @@ export function auditDeploymentTarget(
     "APPWRITE_MODERATOR_IDS",
     "VERCEL_AUTH_RATE_LIMIT_ID",
     "VERCEL_WRITE_RATE_LIMIT_ID",
-  ])
+  ]) {
     if (!previewKeys.includes(key)) issues.push("preview-env-missing:" + key);
-  for (const key of [
-    "APPWRITE_API_KEY",
-    "APPWRITE_TARGET",
-    "APPWRITE_PROJECT_ID",
-  ])
+    const scoped = envs.filter(
+      (e) =>
+        e.key === key &&
+        e.gitBranch === deploymentTarget.branch &&
+        (Array.isArray(e.target) ? e.target : [e.target]).includes("preview"),
+    );
     if (
-      !envs.some(
-        (e) =>
-          e.key === key &&
-          e.gitBranch === deploymentTarget.branch &&
-          (Array.isArray(e.target) ? e.target : [e.target]).length === 1 &&
-          (Array.isArray(e.target) ? e.target : [e.target])[0] === "preview",
-      )
+      scoped.length !== 1 ||
+      (Array.isArray(scoped[0].target) && scoped[0].target.length !== 1)
     )
       issues.push("branch-env-missing:" + key);
+  }
   for (const key of [
     "NEXT_PUBLIC_APPWRITE_API_KEY",
     "NEXT_PUBLIC_VERCEL_TOKEN",

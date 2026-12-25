@@ -94,11 +94,20 @@ export default async function Page({
               <form action={readNotification}>
                 <input type="hidden" name="notification" value={n.id} />
                 <Submit pendingLabel={t("Белгіленіп жатыр…", "Отмечаем…")}>
-                  {t("Оқылды деп белгілеу", "Отметить прочитанным")}
+                  {n.kind === "direct_message"
+                    ? t(
+                        "Хабарландыруды оқылды деп белгілеу",
+                        "Отметить уведомление прочитанным",
+                      )
+                    : t("Оқылды деп белгілеу", "Отметить прочитанным")}
                 </Submit>
               </form>
             ) : (
-              <p>{t("Оқылды", "Прочитано")}</p>
+              <p>
+                {n.kind === "direct_message"
+                  ? t("Хабарландыру оқылды", "Уведомление прочитано")
+                  : t("Оқылды", "Прочитано")}
+              </p>
             )}
           </article>
         ))

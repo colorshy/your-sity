@@ -82,6 +82,8 @@ export async function Shell({ children }: { children: React.ReactNode }) {
       </aside>
       <div className="app-bottom">
         <AppNav
+          mobile
+          moderator={context?.service.isModerator()}
           locale={locale}
           messages={onboarded && context?.service.repo.supportsMessages}
         />

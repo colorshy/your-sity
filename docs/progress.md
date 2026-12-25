@@ -521,3 +521,152 @@ Appwrite denial for anonymous and ordinary sessions, live SDK transaction
 conflicts with parallel sends and a concurrent block, and end-to-end
 messaging, receipts and Firewall enforcement with authorized disposable
 accounts. No hosted acceptance was performed in this task.
+
+## MVP 5.8 — live integration and beta readiness
+
+The local `feat/mvp-5-social-feed` checkout started clean at
+`445e6c011582cdf9f265194f546c92e505431680`. Git object connectivity passed and
+the commit's parent matched the independently observed remote tip
+`a40a1ce4ef9931b08414c24a4a7ddb71d6b95e32`. The previous task recorded a
+local-only commit and made no push attempt. There was no divergence or
+recorded push rejection. A normal fast-forward push succeeded. A fresh
+`git ls-remote` confirmed remote SHA
+`445e6c011582cdf9f265194f546c92e505431680`.
+
+Local reruns passed: `npm run test:deployment` 11/11, `npm run test:multiuser`
+27/27, `npm run test:operations` 14/14 and `npm run test:bootstrap` 8/8.
+These results cover local fixtures and deployment guards. The earlier
+MVP 5.7 Chromium results are recorded above.
+
+`npm run launch:preflight` exited 2 at `vercel-authorization` before contacting
+Vercel. The workspace lacks `VERCEL_TOKEN` or an authenticated integration.
+A separate HTTPS check received proxy `CONNECT 403` for `api.vercel.com`.
+No live project settings, deployment status or backend readiness were
+verified. The Git-triggered deployment setting in `vercel.json` is
+`deploymentEnabled: false`. No deployment or Appwrite operation was run.
+
+### Hosted verification checklist
+
+All checks below are pending. Record the immutable Preview URL, full SHA,
+test account aliases, UTC times, result per case, and sanitized evidence.
+Keep secrets, session identifiers and message bodies out of logs and shared
+evidence. Use unique synthetic messages and disposable accounts in the
+isolated lab, with separate browser contexts.
+
+- [ ] **Release identity.** With approved Vercel access, run
+  `npm run launch:preflight`. Confirm existing project
+  `prj_I9ANo3tGUECTuC53MeDAmURntFIh` (`your-city`), its pinned team, repository
+  `colorshy/your-sity`, branch `feat/mvp-5-social-feed` and Vercel Authentication.
+  Inspect the branch-scoped Preview bindings for `APPWRITE_TARGET=isolated`,
+  `APPWRITE_PROJECT_ID=6ab4b121002386b3d769`, `APPWRITE_DATABASE_ID=your_city_db`,
+  and `APPWRITE_ENDPOINT=https://fra.cloud.appwrite.io/v1`. Verify the server
+  key and the trusted moderator and auth/write Firewall bindings without
+  recording their values.
+- [ ] **Preview and backend.** After separate deployment approval, require
+  `READY`, Preview target, exact source SHA and immutable URL from Vercel.
+  Verify unauthenticated Preview protection, authorized HTTP 200 from
+  `/api/health` and `/api/ready` without redirects, and the Appwrite Auth
+  origin/callback for that hostname. Verify the existing `dialogs` and
+  `messages` metadata and indexes read-only. The operator already reports
+  both tables present. Stop on drift and record it for review.
+- [ ] **Accounts and sessions.** Use onboarded Shymkent accounts A and B with
+  neither friendship, follows nor blocks, and same-city account C for
+  negative checks. Confirm logout and stale sessions lose access. A distinct
+  cross-city fixture requires separate lab operator preparation because
+  normal onboarding supports only Shymkent. Record the case as blocked if
+  that fixture is unavailable.
+- [ ] **Session-level Appwrite denial.** With anonymous and ordinary test
+  sessions, attempt read-only list and get against both private tables
+  with known synthetic row IDs. Require a provider access denial or
+  concealed 404, while a privileged read-only baseline confirms the rows
+  exist. Verify direct create/update/delete denial on disposable test records
+  only in an explicitly approved write window. Treat an unexpected success
+  as a failure and stop. Network and schema errors do not establish denial.
+- [ ] **Messaging and receipts.** A opens B's profile and sends one synthetic
+  message, B sees an unread dialog and one notification without message body,
+  and B replies. Verify both histories after reload and re-login. B marks
+  an incoming message read and A sees the receipt after reload. Check
+  RU/KK, keyboard use and desktop/mobile layout.
+- [ ] **Participant privacy.** C opens chats with A and B and sees only C's own
+  pair history. Have the approved integration harness exercise the receipt
+  action with C's own session and an A/B synthetic message reference. Expect
+  denial and unchanged A/B receipts, including when C is a moderator.
+  Verify account switching and signed-out navigation do not expose chat text.
+- [ ] **Cross-city denial.** With the authorized cross-city fixture, check
+  both directions for profile/chat access, inbox visibility and send/receipt
+  denial. Confirm no new message or notification. Verify the fixture's
+  city and onboarded state before interpreting the result.
+- [ ] **Concurrent sends.** Use separate authenticated A and B contexts to
+  submit distinct messages simultaneously in a fresh test dialog. Check
+  exactly one dialog, both messages once, consecutive unique sequences,
+  and one notification per accepted send. Repeat with an existing dialog
+  and read receipt activity. Compare UI with authorized read-only lab
+  metadata. Record real provider conflict/rollback evidence separately.
+- [ ] **Idempotency.** Within the approved harness, submit the same sender,
+  recipient, request ID and synthetic payload twice, including overlapping
+  attempts. Expect one stored message, one sequence advance and one
+  notification. Try the same ID with changed text and require rejection
+  with the original data intact. Repeat after reload or re-login with the
+  original ID. A new ID represents a new send.
+- [ ] **Blocking.** B blocks A during a controlled send using independent
+  contexts. A send committed before the block may remain stored but hidden.
+  A transaction invalidated by a committed block must leave no message
+  or notification, and its retry must reauthorize and deny. Check both
+  directions after the block, including already-open forms, inbox, history,
+  receipts and notifications. Record ordering evidence rather than infer
+  commit order from click timing.
+- [ ] **Firewall.** Observe normal allowed auth/write requests, then exercise
+  the approved rate threshold using test accounts and bounded traffic.
+  Confirm rate-denied sends and receipts leave data unchanged. Test
+  missing-rule and provider-error denial only in a separately authorized
+  isolated fault-test window. Capture verdicts and unchanged row counts.
+  Keep Preview Authentication enabled and leave Production rules untouched.
+- [ ] **Closeout.** Record all passes, failures and skipped cases individually.
+  Retain or remove only disposable artifacts according to lab policy and
+  revoke test sessions. Resolve direct-access, conflict or Firewall failures
+  before beta sign-off. Dedicated messaging quotas, recipient opt-in and
+  reporting remain product decisions.
+
+The existing `npm run test:live` is a broader social smoke and does not
+certify this messaging matrix. The messaging Playwright scenario uses the
+local fixture. Use the cases above for separate hosted evidence.
+
+## MVP 5.7 local QA follow-up
+
+The starting branch was `feat/mvp-5-social-feed` at `445e6c011582cdf9f265194f546c92e505431680`. Verification includes the existing uncommitted changes. Node 24.22.1 and npm 11.9.0 match the pinned runtime. The available attachments describe earlier milestones. The five Antigravity case names and traces were unavailable.
+
+A loopback reproduction opened an HTTP request to the fixture's media endpoint, advertised a longer body, sent a partial body and closed the connection. The fixture exited with an unhandled ECONNRESET and its health check refused connections. The same check after the fix returned HTTP 200. An interrupted upload now exits the request handler before any write. This reproduces a fixture crash. The reported deletion failure and tablet timeouts still need the original traces for attribution. The media test now waits for the file input to become enabled. All byte comparisons, authorization checks and post-deletion 404 assertions remain in place.
+
+Local checks passed for lint, typecheck and build. Node suite results were security 33/33, multiuser 28/28, operations 14/14, bootstrap 8/8, deployment 12/12, migration 11/11 and social 45/45. Suites overlap. Migration tests exercise local planning and fixtures.
+
+The npm audit reported one critical and seven moderate dependency findings. The runtime-only audit reported zero. A package-lock-only resolution with scripts disabled on a temporary copy yielded cross-spawn 7.1.2, typescript-eslint 8.77.0 and its nested minimatch 11.0.22, with zero findings. Review and test this lockfile refresh as a separate dependency change.
+
+Mobile UX proposals for product review: the bottom navigation fits seven resident links (eight for moderators) with 9px labels. Test a persistent Messages destination and a More menu at 320px with RU and KK labels. The inbox already identifies unread conversations with text. Consider an accessible navigation badge counting visible unread conversations, updated after an explicit read receipt. The current service exposes a per-dialog unread flag.
+
+The intermediate tablet run reproduced a file-selection failure. The enabled server-rendered input accepted a file before React attached the selection handler. The test observed zero previews instead of one. The composer now enables the input after hydration using the same React pattern as the demo. The final single-worker Chromium run passed 90/90 in 9.4 minutes (30 each on tablet, desktop and mobile), including private-media deletion on all three. No retries or timeout increases were used.
+
+## MVP 5.8 — Social experience and messenger UX
+
+Verified the existing feature branch and preserved its uncommitted MVP 5.7 work. On phones the authenticated navigation exposes Home, Communities, Messages (when the isolated messaging service is available), Profile and More. Discover, Notifications, Saved and authorized Moderation are accessible through the native popover. Desktop keeps its sidebar and icon-only tablet links have accessible names.
+
+The inbox counts visible unread conversations and shows the last activity in Shymkent time. The count uses the same authorized list as the screen. Dialog metadata contains the timestamp and participant sequence numbers. There is no stored message preview, and fetching each last body would add history reads to the inbox. Message text stays in the chat. Loading, blank-message validation, sending, delivery to the stored conversation and explicit read receipts have localized states. A receipt confirms the recipient's action. Device delivery and background push are outside this model. Marking a notification read leaves the chat unread, with distinct action labels. Draft recovery and the existing transaction and blocking rules remain in use.
+
+### Proposed MVP 5.9 — resident discovery and social connections
+
+1. Add paginated resident search by display name within the signed-in resident's city. Reuse the public identity projection and apply block, mute and onboarding checks before returning results. Inspect existing indexes before choosing a search implementation.
+2. Show existing follow and friendship states on results and link to profiles. Reuse current server actions for requests and cancellation. Revalidate visible results after a mutation.
+3. Verify search, empty results, pagination and stale relationship actions with two independent residents and a blocked or cross-city account. Cover RU/KK, keyboard use and 320px navigation.
+
+Local verification on Node 24.22.1 passed lint, typecheck and build. Node suites passed security 33/33, multiuser 28/28, operations 14/14, bootstrap 8/8, deployment 12/12, migration 11/11 and social 45/45 (overlapping coverage). Chromium passed 90/90 in 9.2 minutes across desktop, tablet and mobile, including a 320px More-menu check and the unread conversation transition after separately acknowledging a notification. Hosted acceptance remains pending.
+
+## MVP 5.9 — Resident discovery and social connections
+
+The authenticated directory at `/people` is available from the desktop/tablet sidebar and the mobile More menu. It serves 20 visible residents per page, supports case-insensitive substring searches on NFC-normalized display names, and retains the query in pagination links. RU and KK screens include loading, empty, invalid-search and retrieval-error states. Each card links to the existing profile and, when messaging is available, to the existing chat. Follow and friendship labels reflect the viewer's relationship. Changes to relationships still use the profile's existing actions.
+
+CityService derives the city from the authenticated onboarded resident. It excludes the viewer, unfinished profiles, outgoing mutes and blocks in either direction before sorting and pagination. Only the displayed page's follow and friendship states are queried. Cards expose the public display name, profile link and viewer-specific state. The messenger independently rechecks eligibility.
+
+The current beta uses the existing bounded repository scan of city profiles, followed by server-side name matching. The existing allRows guard rejects a scan reaching 1,000 rows, including on privacy lists. Search and pagination are local to each request, so concurrent profile updates may shift page boundaries. A larger release should benchmark the actual city query and separately review an indexed, normalized search strategy. There is no schema change in this milestone.
+
+Domain regression covers disjoint pages, mixed-case Kazakh search, projection, city/onboarding restrictions, mutes, bilateral blocks, follows, pending request direction and accepted friendship. The two-session Chromium messaging flow now finds the peer via mixed-case search, checks the card's chat target and opens the profile before sending.
+
+Local validation on Node 24.22.1 passed lint, typecheck and build. Node suites passed security 33/33, multiuser 29/29, operations 14/14, bootstrap 8/8, deployment 12/12, migration 11/11 and social 46/46. Chromium passed 90/90 in 9.6 minutes, 30 each on desktop, tablet and mobile. These results cover the local fixture. Hosted Appwrite query behavior and release acceptance remain unverified.

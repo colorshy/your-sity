@@ -20,7 +20,7 @@ test("private image upload and repost persist in local Appwrite fixture", async 
   await page.getByRole("button", { name: "Сохранить" }).click();
   await expect(page).toHaveURL(/\/feed$/);
   await page.goto("/create");
-  await page.waitForLoadState("networkidle");
+  await expect(page.locator('input[type="file"]')).toBeEnabled();
   const large = info.project.name === "desktop";
   const bytes = large
     ? await sharp(randomFillSync(Buffer.alloc(2500 * 2500 * 3)), {

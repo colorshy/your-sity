@@ -6,7 +6,7 @@ A responsive city social platform for Shymkent, built on the existing Next.js, T
 
 ## Runtime
 
-Node >=22.19 (validated/pinned in .nvmrc: 24.22.1), npm 11.
+Node 24.x (validated/pinned in .nvmrc: 24.22.1), npm 11.
 
 ```sh
 npm ci --cache /workspace/.npm-cache
@@ -80,3 +80,7 @@ Run `npm run test:multiuser` for server-domain fixture checks; `npm run test:soc
 ## MVP 3.1 migration and Preview readiness
 
 `npm run migration:plan -- --snapshot <operator-metadata.json>` prepares an offline additive plan; it has no execution/network capability. `npm run test:migration` verifies convergence and incompatibility handling. Follow [the exact readiness report](docs/migrations/MVP_31_READINESS.md) and [live acceptance procedure](docs/product/MULTIUSER_BETA.md). The live runner now verifies the existing Vercel Preview identity and exact code SHA before sending supplied test-account credentials. No cloud migration, live result or production deployment is implied by local checks.
+
+## MVP 5.7 messaging
+
+Visible onboarded residents of the same city can exchange private messages without friendship. The inbox marks unread conversations. Participants can explicitly acknowledge messages through a selected point in the history. Use the existing isolated messaging tables. Run the local server and browser checks described in AGENTS.md. Hosted acceptance requires independent verification of the protected Preview and isolated backend.

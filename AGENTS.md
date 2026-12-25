@@ -1,12 +1,12 @@
 # Working on Your City
 
-Use the existing isolated checkout; do not create a worktree unless explicitly requested. Preserve user changes. Use Node 22+ and npm with package-lock.json; install with npm ci. In Codex Cloud use `--cache /workspace/.npm-cache` when the home cache is unavailable.
+Use the existing isolated checkout; do not create a worktree unless explicitly requested. Preserve user changes. Use Node 24.x (see .nvmrc) and npm with package-lock.json; install with npm ci. In Codex Cloud use `--cache /workspace/.npm-cache` when the home cache is unavailable.
 
 App Router routes live in src/app, shared UI in src/components, fixtures in src/lib/demo.ts. TypeScript strict mode, functional React components, Tailwind 4 and shared CSS tokens. Format with `npm run format`. Use semantic controls, visible focus, accessible names, and mobile-first layouts. Maintain Kazakh and Russian parity; English is future work. Move growing translations to typed catalogs in milestone 3.
 
 Before finishing run npm run lint, npm run typecheck, npm run build, npm test. Browser setup: npx playwright install chromium; in this cloud environment use PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm test instead (browser download is blocked by policy). Distinguish executed checks from blocked checks. Update docs/progress.md after each milestone.
 
-Do not commit .env files, tokens, generated builds, node_modules, or screenshots. No service-role key in clients. Demo content must remain explicitly labeled; never imply authentication or database writes work before integration and authorization tests pass. GitHub is source of truth, but do not claim push/deployment without verification. No messaging, payments, advanced maps, recommendations or native apps in MVP.
+Do not commit .env files, tokens, generated builds, node_modules, or screenshots. No service-role key in clients. Demo content must remain explicitly labeled; never imply authentication or database writes work before integration and authorization tests pass. GitHub is source of truth, but do not claim push/deployment without verification. MVP 5.7 includes private messages between eligible onboarded residents of the same city. Verify participant privacy, bilateral blocking, idempotency and conflict retries with test:multiuser. The isolated database already contains dialogs and messages.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

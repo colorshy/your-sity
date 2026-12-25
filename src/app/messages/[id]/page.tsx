@@ -19,7 +19,7 @@ export default async function Page({
   searchParams: Promise<{ before?: string; error?: string }>;
 }) {
   if (!appwriteConfig()) return <Configuration />;
-  const { service } = await requireResident();
+  const { service, user } = await requireResident();
   if (!service.repo.supportsMessages) notFound();
   const [{ id }, { before, error }, { locale, t }] = await Promise.all([
     params,
@@ -75,7 +75,7 @@ export default async function Page({
                     {" · "}
                     {message.read
                       ? t("Оқылды", "Прочитано")
-                      : t("Жіберілді", "Отправлено")}
+                      : t("Чатқа жеткізілді", "Доставлено в чат")}
                   </>
                 )}
               </small>
@@ -93,12 +93,18 @@ export default async function Page({
         >
           <input type="hidden" name="peer" value={id} />
           <input type="hidden" name="request" value={chat.readThrough} />
+          <small>
+            {t(
+              "Жіберуші осы хабарға дейінгі барлық хабардың оқылғанын көреді, соның ішінде алдыңғы беттердегілер де.",
+              "Отправитель увидит, что вы прочитали все сообщения до этого включительно, в том числе на предыдущих страницах.",
+            )}
+          </small>
           <Submit>{t("Оқылды деп белгілеу", "Отметить прочитанным")}</Submit>
         </form>
       )}
       {chat.canSend ? (
         <MessageComposer
-          key={requestId}
+          key={JSON.stringify([user.id, id, chat.lastSent])}
           peer={id}
           requestId={requestId}
           label={t("Хабар", "Сообщение")}
@@ -112,6 +118,10 @@ export default async function Page({
             unavailable: t(
               "Қызмет уақытша қолжетімсіз.",
               "Сервис временно недоступен.",
+            ),
+            invalid: t(
+              "Хабарға 1–2000 таңба енгізіңіз.",
+              "Не удалось отправить сообщение. Введите от 1 до 2000 символов.",
             ),
             save: t(
               "Хабар жіберілмеді. Қайта көріңіз.",

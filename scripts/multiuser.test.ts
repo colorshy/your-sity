@@ -847,3 +847,80 @@ test("a block committed during a send prevents the conflicted send from retrying
   assert.deepEqual(await repo.list("messages"), []);
   assert.deepEqual(await repo.list("notifications"), []);
 });
+
+test("an unrelated unblock during pagination cannot expose a blocked conversation", async () => {
+  class ShiftingConnections extends Memory {
+    removed = false;
+    override async list<K extends Table>(
+      table: K,
+      filters: Filter[] = [],
+      page: Page = {},
+    ) {
+      const rows = await super.list(table, filters, page);
+      if (table === "connections" && rows.length === 100 && !this.removed) {
+        this.removed = true;
+        await this.delete("connections", "block0");
+      }
+      return rows;
+    }
+  }
+  const repo = new ShiftingConnections();
+  const { alice, bob } = await setup(repo);
+  await alice.sendMessage("bob", "Private", "initial");
+  for (let i = 0; i <= 100; i++)
+    await repo.create("connections", "block" + i, {
+      user_id: i === 100 ? "alice" : "other" + i,
+      target_id: "bob",
+      kind: "block",
+    });
+  assert.deepEqual(await bob.dialogs(), []);
+  assert.equal(repo.removed, true);
+  assert.ok(await repo.get("connections", "block100"));
+  await assert.rejects(bob.chat("alice"));
+  assert.deepEqual(await bob.notifications(), []);
+});
+
+test("resident search paginates visible city residents and projects viewer relationships", async () => {
+  const { repo, alice, bob } = await setup();
+  for (let i = 0; i < 24; i++)
+    await repo.create("profiles", "neighbor" + i, {
+      user_id: "neighbor" + i,
+      display_name: "Тұрғын " + i,
+      locale: "kk",
+      onboarded: i !== 22,
+      city_id: i === 23 ? "other" : "shymkent",
+    });
+  await alice.connection("neighbor21", "mute", true);
+  const first = await alice.residentDirectory(" ТҰРҒЫН ", 1),
+    second = await alice.residentDirectory("тұрғын", 2);
+  assert.equal(first.people.length, 20);
+  assert.equal(first.more, true);
+  assert.equal(second.more, false);
+  const ids = [...first.people, ...second.people].map((p) => p.uid);
+  assert.equal(new Set(ids).size, 21);
+  assert.ok(
+    ["neighbor21", "neighbor22", "neighbor23"].every((id) => !ids.includes(id)),
+  );
+  assert.deepEqual((await alice.residentDirectory("Alice")).people, []);
+  await alice.connection("bob", "follow", true);
+  await bob.changeFriendship("alice", "send");
+  assert.deepEqual((await alice.residentDirectory("bOb")).people, [
+    { uid: "bob", name: "Bob", following: true, friendship: "incoming" },
+  ]);
+  assert.equal(
+    (await bob.residentDirectory("Alice")).people[0].friendship,
+    "outgoing",
+  );
+  await alice.changeFriendship(
+    "bob",
+    "accept",
+    (await alice.friendship("bob"))!.request_id,
+  );
+  assert.equal(
+    (await alice.residentDirectory("Bob")).people[0].friendship,
+    "accepted",
+  );
+  await bob.connection("alice", "block", true);
+  assert.deepEqual((await alice.residentDirectory("Bob")).people, []);
+  assert.deepEqual((await bob.residentDirectory("Alice")).people, []);
+});

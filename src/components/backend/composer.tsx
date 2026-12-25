@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Image from "next/image";
 import { useFormStatus } from "react-dom";
 import type { Community } from "@/lib/appwrite/types";
@@ -34,6 +34,8 @@ function Publish({
     </button>
   );
 }
+const subscribeHydration = () => () => {};
+
 type Selection = { file: File; preview: string; id: string };
 export function Composer({
   action,
@@ -46,6 +48,11 @@ export function Composer({
   locale: string;
   initialCommunity?: string;
 }) {
+  const hydrated = useSyncExternalStore(
+    subscribeHydration,
+    () => true,
+    () => false,
+  );
   const [body, setBody] = useState("");
   const [images, setImages] = useState<Selection[]>([]);
   const [progress, setProgress] = useState(0);
@@ -196,7 +203,7 @@ export function Composer({
             select(e.target.files);
             e.target.value = "";
           }}
-          disabled={uploading || images.length >= 4}
+          disabled={!hydrated || uploading || images.length >= 4}
         />
       </label>
       {!!images.length && (

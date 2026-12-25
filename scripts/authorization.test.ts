@@ -208,6 +208,7 @@ test("SDK adapter commits successful transactions and rolls back failed operatio
     createTransaction: async () => ({ $id: "tx" }),
     updateTransaction: async (p: { commit?: boolean; rollback?: boolean }) => {
       calls.push(p.commit ? "commit" : "rollback");
+      return { status: p.commit ? "committed" : "rolled_back" };
     },
   } as unknown as TablesDB;
   const repo = new AppwriteRepository(fake, "your_city_db", {} as never);
@@ -298,4 +299,24 @@ test("catalog projection exposes existing category without enabling category wri
     repo.update("communities", "events", { category: "forged" }),
   );
   assert.equal(writes, 0);
+});
+
+test("the SDK must confirm a committed transaction before reporting success", async () => {
+  for (const status of [
+    "pending",
+    "committing",
+    "failed",
+    "rolled_back",
+    undefined,
+  ]) {
+    const db = {
+      createTransaction: async () => ({ $id: "tx" }),
+      updateTransaction: async () => ({ $id: "tx", status }),
+    } as unknown as TablesDB;
+    const repo = new AppwriteRepository(db, "your_city_db", {} as never);
+    await assert.rejects(
+      repo.transaction(async () => 42),
+      /Backend operation unavailable/,
+    );
+  }
 });

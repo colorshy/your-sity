@@ -112,7 +112,12 @@ export type Filter = {
   field: string;
   value: string | string[] | number | number[] | boolean;
 };
-export type Page = { limit?: number; offset?: number; desc?: boolean };
+export type Page = {
+  limit?: number;
+  offset?: number;
+  after?: string;
+  desc?: boolean;
+};
 export interface Repository {
   readonly supportsFriendships?: boolean;
   readonly supportsMessages?: boolean;

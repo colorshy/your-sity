@@ -186,6 +186,7 @@ export async function PostList({
                     <Link
                       href={"/posts/" + p.id}
                       aria-label={t("Пікірлер", "Комментарии")}
+                      aria-description={String(status?.comments ?? 0)}
                     >
                       <MessageCircle size={18} />
                       <span>{status?.comments ?? 0}</span>
@@ -204,10 +205,10 @@ export async function PostList({
                             ? t("Қайта жариялауды қайтару", "Отменить репост")
                             : t("Қайта жариялау", "Репост")
                         }
+                        count={status?.reposts ?? 0}
                         active={Boolean(status?.reposted)}
                       >
                         <Repeat2 size={18} />
-                        <span>{status?.reposts ?? 0}</span>
                       </PostActionButton>
                     </form>
                     <form action={postInteraction}>
@@ -224,13 +225,13 @@ export async function PostList({
                             ? t("Ұнатуды қайтару", "Убрать нравится")
                             : t("Ұнайды", "Нравится")
                         }
+                        count={status?.likes ?? 0}
                         active={Boolean(status?.liked)}
                       >
                         <Heart
                           size={18}
                           fill={status?.liked ? "currentColor" : "none"}
                         />
-                        <span>{status?.likes ?? 0}</span>
                       </PostActionButton>
                     </form>
                     <form action={postInteraction}>

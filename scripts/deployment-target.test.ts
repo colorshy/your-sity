@@ -50,14 +50,14 @@ test("production-only or other-branch variables do not count as preview configur
       project,
       metadata.map((e) => ({ ...e, target: ["production"] })),
     ).issues.length,
-    11,
+    keys.length * 2,
   );
   assert.equal(
     auditDeploymentTarget(
       project,
       metadata.map((e) => ({ ...e, gitBranch: "other" })),
     ).issues.length,
-    11,
+    keys.length * 2,
   );
   assert.equal(
     auditDeploymentTarget(
@@ -257,4 +257,17 @@ test("deployment audit rejects client-exposed keys and deployment credentials in
     ]).canonicalOriginSource,
     "explicit-preview-value-unverified",
   );
+});
+
+test("all eight bindings require a unique branch-only Preview override", () => {
+  for (const entry of metadata) {
+    for (const envs of [
+      metadata.map((e) => (e === entry ? { ...e, gitBranch: undefined } : e)),
+      [...metadata, entry],
+    ]) {
+      assert.deepEqual(auditDeploymentTarget(project, envs).issues, [
+        "branch-env-missing:" + entry.key,
+      ]);
+    }
+  }
 });

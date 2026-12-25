@@ -35,10 +35,11 @@ export class Memory implements Repository {
         ),
       );
     if (page.desc) rows = rows.reverse();
-    return rows.slice(
-      page.offset ?? 0,
-      (page.offset ?? 0) + (page.limit ?? 100),
-    ) as Rows[K][];
+    const offset = page.after
+      ? rows.findIndex((row) => row.id === page.after) + 1
+      : (page.offset ?? 0);
+    if (page.after && !offset) throw new Error("Missing cursor");
+    return rows.slice(offset, offset + (page.limit ?? 100)) as Rows[K][];
   }
   async create<K extends Table>(
     table: K,

@@ -3799,3 +3799,26 @@ body > .topbar :focus-visible {
   margin-block: 0 0.25rem;
   white-space: pre-wrap;
 }
+
+.dialog-identity { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.dialog-identity time { font-size: .8rem; font-weight: normal; }
+@media (max-width:640px) {
+ .app-bottom .app-nav > :is(a,button) { flex:1; min-width:0; min-height:48px; }
+ .app-bottom .app-nav .nav-more { display:grid; place-items:center; align-content:center; background:transparent; border:0; gap:2px; color:inherit; }
+ .app-bottom .app-nav span {font-size:10px;}
+ .app-bottom .nav-sheet { position:fixed; inset:auto 8px calc(68px + env(safe-area-inset-bottom)) auto; margin:0; padding:8px; background:white; color:#16291d; border:1px solid #dce7de; border-radius:12px; max-height:65dvh; overflow:auto; }
+ .app-bottom .nav-sheet a {display:flex; gap:10px; padding:12px; align-items:center;}
+ .app-bottom .nav-sheet span {font-size:14px;}
+ .private-chat {gap:.7rem;}
+ .private-chat > li {border-radius:14px 14px 14px 3px; padding:.7rem .9rem;}
+ .private-chat > li[data-own="true"] {border-radius:14px 14px 3px 14px;}
+}
+
+.resident-directory {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem;
+  list-style: none;
+  padding: 0;
+}
+.resident-directory > li { min-width: 0; margin: 0; overflow-wrap: anywhere; }

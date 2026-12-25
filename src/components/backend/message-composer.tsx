@@ -17,7 +17,7 @@ export function MessageComposer({
   label: string;
   send: string;
   pendingLabel: string;
-  errors: Record<"rate" | "unavailable" | "save", string>;
+  errors: Record<"rate" | "unavailable" | "invalid" | "save", string>;
 }) {
   const [error, action, pending] = useActionState(sendMessage, null);
   const [draft, setDraft] = useState("");

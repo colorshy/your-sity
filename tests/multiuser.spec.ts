@@ -712,7 +712,19 @@ test("residents exchange private messages without friendship (local Appwrite fix
     await alice.goto("/messages/" + bobId);
     await expect(alice.getByText("Сообщений пока нет")).toBeVisible();
 
-    await alice.goto("/people/" + bobId);
+    await alice.goto("/people");
+    await alice
+      .getByRole("searchbox", { name: "Поиск по имени" })
+      .fill("cHAt BOB");
+    await alice.getByRole("button", { name: "Найти" }).click();
+    const directoryCard = alice
+      .locator(".resident-directory li")
+      .filter({ has: alice.locator('a[href="/people/' + bobId + '"]') });
+    await expect(directoryCard).toContainText("Не в друзьях");
+    await expect(
+      directoryCard.getByRole("link", { name: "Написать сообщение" }),
+    ).toHaveAttribute("href", "/messages/" + bobId);
+    await directoryCard.getByRole("link", { name: "Chat Bob" }).click();
     await expect(
       alice.getByRole("button", { name: "Добавить в друзья" }),
     ).toBeVisible();
@@ -737,8 +749,9 @@ test("residents exchange private messages without friendship (local Appwrite fix
     await expect(request).toHaveValue(requestId);
     await composer.fill(message);
     await alice.getByRole("button", { name: "Отправить", exact: true }).click();
+    await expect(composer).toHaveValue("");
     await expect(alice.getByText(message, { exact: true })).toBeVisible();
-    await expect(alice.getByText(/Отправлено$/)).toBeVisible();
+    await expect(alice.getByText(/Доставлено в чат$/)).toBeVisible();
     await alice.reload();
     await expect(alice.getByText(message, { exact: true })).toHaveCount(1);
 
@@ -752,20 +765,41 @@ test("residents exchange private messages without friendship (local Appwrite fix
       .filter({ hasText: "Отправил личное сообщение" });
     await expect(notice).toHaveCount(1);
     await expect(notice).not.toContainText(message);
+    await notice
+      .getByRole("button", { name: "Отметить уведомление прочитанным" })
+      .click();
+    await expect(notice).toContainText("Уведомление прочитано");
+    await bob.goto("/messages");
+    await expect(
+      bob.getByRole("status").filter({ hasText: "Непрочитанные диалоги · 1" }),
+    ).toBeVisible();
+    await expect(bob.locator(".profile-person time")).toHaveAttribute(
+      "datetime",
+      /T/,
+    );
+    await bob.goto("/notifications");
     await notice.getByRole("link", { name: "Открыть чат" }).click();
     await expect(bob.getByText(message, { exact: true })).toBeVisible();
+    const reply = bob.getByRole("textbox", { name: "Сообщение", exact: true });
+    await reply.fill("Черновик");
+    const replyId = bob.locator('form:has(textarea) [name="request"]');
+    const originalId = await replyId.inputValue();
     await bob
       .getByRole("button", { name: "Отметить прочитанным", exact: true })
       .click();
     await expect(
       bob.getByRole("form", { name: "Статус прочтения" }),
     ).toHaveCount(0);
+    await expect(reply).toHaveValue("Черновик");
+    await expect(replyId).toHaveValue(originalId);
     await alice.reload();
     await expect(alice.getByText(/Прочитано$/)).toBeVisible();
     expect(
       await alice.locator("body").evaluate((body) => body.scrollWidth),
     ).toBeLessThanOrEqual(viewport!.width);
 
+    await bob.goto("/messages");
+    await expect(bob.getByText("Непрочитанные диалоги · 0")).toBeVisible();
     await bob.goto("/people/" + aliceId);
     await bob
       .getByRole("button", { name: "Заблокировать", exact: true })

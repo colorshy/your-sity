@@ -138,7 +138,14 @@ function metadata(table: (typeof tables)[number]): TableMetadata {
 }
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1:54321");
-  const rawBytes = Buffer.concat((await Array.fromAsync(req)) as Buffer[]);
+  let rawBytes: Buffer<ArrayBuffer>;
+  try {
+    rawBytes = Buffer.concat((await Array.fromAsync(req)) as Buffer[]);
+  } catch (error) {
+    // A disconnected client has no response channel. Discard its partial body.
+    if (req.destroyed && !req.complete) return;
+    throw error;
+  }
   const raw = rawBytes.toString();
   if (
     url.pathname === "/v1/storage/buckets/your-city-post-media" &&
@@ -370,7 +377,10 @@ createServer(async (req, res) => {
     }
     transactions.delete(tx[1]);
     transactionVersions.delete(tx[1]);
-    return send(200, { $id: tx[1] });
+    return send(200, {
+      $id: tx[1],
+      status: body.commit ? "committed" : "rolled_back",
+    });
   }
   const match = path.match(
     /^\/tablesdb\/([^/]+)\/tables\/([^/]+)(?:\/rows(?:\/([^/]+))?)?$/,
@@ -455,7 +465,11 @@ createServer(async (req, res) => {
   else if (queries.some((q) => q.method === "orderAsc"))
     result = result.sort((a, b) => a.$id.localeCompare(b.$id));
   const total = result.length,
-    offset = Number(queries.find((q) => q.method === "offset")?.values[0] ?? 0),
+    after = queries.find((q) => q.method === "cursorAfter")?.values[0],
+    offset = after
+      ? result.findIndex((row) => row.$id === after) + 1
+      : Number(queries.find((q) => q.method === "offset")?.values[0] ?? 0),
     limit = Number(queries.find((q) => q.method === "limit")?.values[0] ?? 25);
+  if (after && !offset) return fail(404);
   return send(200, { total, rows: result.slice(offset, offset + limit) });
 }).listen(54321, "127.0.0.1");

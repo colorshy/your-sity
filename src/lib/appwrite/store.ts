@@ -1,4 +1,4 @@
-import { providerCall } from "./provider-boundary";
+import { BackendUnavailableError, providerCall } from "./provider-boundary";
 import { validId } from "./policy";
 import { Query, type TablesDB } from "node-appwrite";
 import type { Base, Filter, Page, Repository, Rows, Table } from "./types";
@@ -93,7 +93,9 @@ export class AppwriteRepository implements Repository {
     );
     queries.push(
       Query.limit(page.limit ?? 100),
-      Query.offset(page.offset ?? 0),
+      page.after
+        ? Query.cursorAfter(page.after)
+        : Query.offset(page.offset ?? 0),
     );
     if (page.desc)
       queries.push(Query.orderDesc("$createdAt"), Query.orderDesc("$id"));
@@ -166,9 +168,10 @@ export class AppwriteRepository implements Repository {
       const result = await work(
         new AppwriteRepository(this.db, this.databaseId, this.schemas, tx.$id),
       );
-      await providerCall(() =>
+      const commit = await providerCall(() =>
         this.db.updateTransaction({ transactionId: tx.$id, commit: true }),
       );
+      if (commit?.status !== "committed") throw new BackendUnavailableError();
       return result;
     } catch (error) {
       try {

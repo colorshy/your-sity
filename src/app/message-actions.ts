@@ -7,9 +7,9 @@ import { validId } from "@/lib/appwrite/policy";
 import { checkAbuse, guardAction } from "@/lib/operations/abuse";
 
 export async function sendMessage(
-  _previous: "rate" | "unavailable" | "save" | null,
+  _previous: "rate" | "unavailable" | "invalid" | "save" | null,
   form: FormData,
-): Promise<"rate" | "unavailable" | "save" | null> {
+): Promise<"rate" | "unavailable" | "invalid" | "save" | null> {
   const limit = await checkAbuse("write");
   if (limit === "limited") return "rate";
   if (limit === "unavailable") return "unavailable";
@@ -25,6 +25,7 @@ export async function sendMessage(
   )
     return "save";
   try {
+    if (!body.trim() || body.trim().length > 2000) return "invalid";
     await service.sendMessage(peer, body, request);
   } catch {
     return "save";

@@ -37,6 +37,12 @@ test("authenticated shell and feed actions fit each viewport (local fixture)", a
       .first()
       .getByRole("button", { name: "Убрать нравится" }),
   ).toBeVisible();
+  await expect(
+    page
+      .locator(".app-post")
+      .first()
+      .getByRole("button", { name: "Убрать нравится" }),
+  ).toHaveAccessibleDescription("1");
   await page
     .locator(".app-post")
     .first()
@@ -84,6 +90,18 @@ test("authenticated shell and feed actions fit each viewport (local fixture)", a
       ),
     )
     .toBe(true);
+  if (info.project.name === "mobile") {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const nav = page.locator(".app-bottom nav");
+    await expect(nav.getByRole("link")).toHaveCount(4);
+    await nav.getByRole("button", { name: "Ещё" }).click();
+    await expect(nav.getByRole("link", { name: "Уведомления" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(nav.getByRole("link", { name: "Уведомления" })).toHaveCount(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
+  }
   await page.screenshot({
     path: `/workspace/artifacts/mvp5-${info.project.name}.png`,
     fullPage: true,
