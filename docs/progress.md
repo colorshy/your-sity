@@ -670,3 +670,19 @@ The current beta uses the existing bounded repository scan of city profiles, fol
 Domain regression covers disjoint pages, mixed-case Kazakh search, projection, city/onboarding restrictions, mutes, bilateral blocks, follows, pending request direction and accepted friendship. The two-session Chromium messaging flow now finds the peer via mixed-case search, checks the card's chat target and opens the profile before sending.
 
 Local validation on Node 24.22.1 passed lint, typecheck and build. Node suites passed security 33/33, multiuser 29/29, operations 14/14, bootstrap 8/8, deployment 12/12, migration 11/11 and social 46/46. Chromium passed 90/90 in 9.6 minutes, 30 each on desktop, tablet and mobile. These results cover the local fixture. Hosted Appwrite query behavior and release acceptance remain unverified.
+
+## MVP 5.9 — Antigravity source handoff
+
+The clean local feature branch contained the original implementation checkpoint
+`02b24d4ca445970b1fe9b1726c27c20edd75f9d2` and the separate MVP 6.0
+specification at `c935c46bdd48f45d97f3b0ee2eebe16dcec09708`, both descending
+from `445e6c011582cdf9f265194f546c92e505431680`. Antigravity takes over
+development from this branch. Codex reviews subsequent revisions by SHA.
+
+A fresh local run on Node 24.22.1 passed lint, typecheck and build. Results:
+security 33/33, multiuser 29/29, operations 14/14, bootstrap 8/8,
+deployment 12/12, migration 11/11 and social 46/46. Chromium passed 90/90
+in 9.5 minutes across tablet, desktop and mobile. Hosted acceptance remains
+pending. Before hosted testing, correct the original project binding in
+live-tests/permissions.spec.ts and verify isolation. No schema operation is
+required to import the source handoff.
