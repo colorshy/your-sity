@@ -68,8 +68,10 @@ test("private image upload and repost persist in local Appwrite fixture", async 
       { name: "extra-two.webp", mimeType: "image/webp", buffer: webp },
     );
   }
+  const close = { connection: "close" };
   if (large) {
     const headers = {
+      ...close,
       origin: new URL(page.url()).origin,
       "x-city-draft": randomUUID(),
       "x-city-file": randomUUID(),
@@ -111,7 +113,11 @@ test("private image upload and repost persist in local Appwrite fixture", async 
     });
     expect(await pending.json()).toEqual({ complete: false });
     expect(
-      (await page.request.get("/api/media/" + headers["x-city-file"])).status(),
+      (
+        await page.request.get("/api/media/" + headers["x-city-file"], {
+          headers: close,
+        })
+      ).status(),
     ).toBe(404);
   }
   await page.locator('input[type="file"]').setInputFiles(files);
@@ -142,19 +148,25 @@ test("private image upload and repost persist in local Appwrite fixture", async 
     .first()
     .getAttribute("href");
   expect(imageUrl).toMatch(/^\/api\/media\/[a-z0-9]+$/);
-  const response = await page.request.get(imageUrl!);
+  const response = await page.request.get(imageUrl!, { headers: close });
   expect(response.status()).toBe(200);
   expect(response.headers()["content-type"]).toContain(
     large ? "image/jpeg" : "image/png",
   );
   const anonymous = await browser.newContext({ baseURL: page.url() });
   expect(
-    (await anonymous.request.get(imageUrl!, { maxRedirects: 0 })).status(),
+    (
+      await anonymous.request.get(imageUrl!, {
+        maxRedirects: 0,
+        headers: close,
+      })
+    ).status(),
   ).toBe(307);
   expect(
     (
       await anonymous.request.post("/api/media/upload", {
         data: Buffer.from([1]),
+        headers: close,
       })
     ).status(),
   ).toBe(403);
@@ -176,15 +188,18 @@ test("private image upload and repost persist in local Appwrite fixture", async 
     const fileId = imageUrl!.split("/").pop();
     const direct = await viewer.request.get(
       `http://127.0.0.1:54321/v1/storage/buckets/your-city-post-media/files/${fileId}/view`,
+      { headers: close },
     );
     expect(direct.status()).toBe(401);
     expect(await direct.body()).toHaveLength(0);
     const deleteAttempt = await viewer.request.delete(
       `http://127.0.0.1:54321/v1/storage/buckets/your-city-post-media/files/${fileId}`,
+      { headers: close },
     );
     expect(deleteAttempt.status()).toBe(401);
     const replacement = await viewer.request.post("/api/media/upload", {
       headers: {
+        ...close,
         origin: new URL(postUrl).origin,
         "x-city-draft": new URL(postUrl).pathname.split("/").pop()!,
         "x-city-file": fileId!,
@@ -196,7 +211,7 @@ test("private image upload and repost persist in local Appwrite fixture", async 
       data: bytes.subarray(0, 4 * 1024 * 1024),
     });
     expect(replacement.status()).toBe(409);
-    const allowed = await viewer.request.get(imageUrl!);
+    const allowed = await viewer.request.get(imageUrl!, { headers: close });
     expect(allowed.status()).toBe(200);
     expect(await allowed.body()).toEqual(bytes);
     expect(allowed.headers()["cache-control"]).toContain("no-store");
@@ -205,7 +220,7 @@ test("private image upload and repost persist in local Appwrite fixture", async 
       .getByRole("button", { name: "Заблокировать", exact: true })
       .click();
     await expect(other).toHaveURL(/profile$/);
-    const denied = await viewer.request.get(imageUrl!);
+    const denied = await viewer.request.get(imageUrl!, { headers: close });
     expect(denied.status()).toBe(404);
     expect(await denied.body()).toHaveLength(0);
   } finally {
@@ -238,7 +253,11 @@ test("private image upload and repost persist in local Appwrite fixture", async 
   await page.goto(postUrl);
   await page.getByRole("button", { name: "Удалить публикацию" }).click();
   await expect(page).toHaveURL(/\/feed$/);
-  expect((await page.request.get(imageUrl!)).status()).toBe(404);
+  expect((await page.request.get(imageUrl!, { headers: close })).status()).toBe(
+    404,
+  );
   for (const url of imageUrls)
-    expect((await page.request.get(url)).status()).toBe(404);
+    expect((await page.request.get(url, { headers: close })).status()).toBe(
+      404,
+    );
 });

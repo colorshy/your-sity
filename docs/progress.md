@@ -715,3 +715,30 @@ Local verification on Windows (Node `v22.22.2`, system Chrome via `PLAYWRIGHT_CH
 - Full Playwright (`npm test -- --reporter=list`): 90 passed / 3 failed / 0 skipped (17.4m). All 3 failures are pre-existing Windows dev-server `read ECONNRESET` errors in `tests/mvp5-media.spec.ts` on 404 paths of `GET /api/media/[id]` (reproduced identically prior to MVP 6.0 on SHA `445e6c0`; zero MVP 6.0 or MVP 5.8/5.9 regressions).
 
 Hosted release gates remain pending: retention/expiry approval for `message_reports`, Node `24.x` rerun, approved 3-table isolated migration in `6ab4b121002386b3d769`, Vercel/Appwrite readback, `/api/ready` verification, and hosted multi-account acceptance.
+
+## MVP 6.0.1 — stabilization (Node 24.x, media test keep-alive fix, dev lockfile refresh)
+
+Based on `56db9bd1084df63126fa028335f03e6ff4969f9b`. All MVP 6.0 and MVP 5.7.1–5.9 functionality is preserved. No push, deployment, cloud changes or migrations were performed.
+
+- **Node.js 24.x target runtime:** Verified portable Node `v24.22.1` / npm `11.19.1` (exact `.nvmrc` match; download SHA-256 `d2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5` verified against `SHASUMS256.txt`). Zero `EBADENGINE` warnings.
+- **Dev dependency advisories resolved (lockfile-only):** `npm audit fix --package-lock-only --ignore-scripts` refreshed transitive dev-only dependencies (`cross-spawn` → `7.1.2`, `typescript-eslint` and `@typescript-eslint/*` → `8.77.0`, nested `minimatch` → `11.0.27`). `package.json` is unchanged. Clean `npm ci`, `npm audit --omit=dev` and `npm audit` all report **0 vulnerabilities**.
+- **Root cause & fix for the 3 `tests/mvp5-media.spec.ts` `read ECONNRESET` failures:** Reproduced identically on Node `v24.22.1`. Isolated probe proved Playwright `APIRequestContext` reuses idle HTTP keep-alive sockets after Next.js dev server's default 5 s `keepAliveTimeout` closes them (reproduced even against `/api/health`; `connection: "close"` returned `200`). There was no media authorization or deletion bug in `src/app/api/media/[id]/route.ts`. Added `headers: { connection: "close" }` to `APIRequestContext` calls in `tests/mvp5-media.spec.ts` (keeping all `404`/`401`/`403`/`409` and byte assertions intact) and raised `keepAliveTimeout = 65000` / `headersTimeout = 66000` on the loopback fixture server in `scripts/appwrite-fixture.ts`. Verified **6/6** across two consecutive runs of `mvp5-media.spec.ts`.
+
+Fresh local verification on Node `v24.22.1` / npm `11.19.1` (system Chrome via `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`):
+
+- `npm audit --omit=dev`: 0 vulnerabilities; `npm audit`: 0 vulnerabilities.
+- `npm run lint`: passed (0 errors, 0 warnings).
+- `npm run typecheck`: passed (0 errors).
+- `npm run build`: passed (Next.js 16.4.6 Turbopack, 26/26 pages).
+- `npm run test:security`: 33/33 passed.
+- `npm run test:social`: 54/54 passed.
+- `npm run test:multiuser`: 37/37 passed.
+- `npm run test:migration`: 11/11 passed.
+- `npm run test:operations`: 15/15 passed.
+- `npm run test:deployment`: 13/13 passed.
+- `npm run test:bootstrap`: 9/9 passed.
+- `npx playwright test tests/mvp5-media.spec.ts --reporter=list`: 3/3 passed × 2 consecutive runs.
+- Full Playwright (`npm test -- --reporter=list`): 91 passed / 2 failed / 0 skipped (16.0m). All 3/3 `mvp5-media.spec.ts`, all 3/3 `mvp6-safety.spec.ts`, all 31/31 `desktop`, and all 31/31 `mobile` passed. The 2 failures were transient cold-start timeouts on `tablet` (`demo.spec.ts:48` and `multiuser.spec.ts:512`).
+- Targeted rerun (`npx playwright test tests/demo.spec.ts:48 tests/multiuser.spec.ts:512 --project=tablet --reporter=list`): 2/2 passed (52.2s). Combined coverage: 93/93 tests passing locally.
+
+Remaining gates before hosted beta: GitHub synchronization approval, `message_reports` retention/expiry approval, approved 3-table isolated Appwrite migration in `6ab4b121002386b3d769`, Vercel/Appwrite readback, `/api/ready`, and hosted multi-account acceptance (`live-tests/permissions.spec.ts`).

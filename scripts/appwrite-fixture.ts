@@ -136,7 +136,7 @@ function metadata(table: (typeof tables)[number]): TableMetadata {
     })),
   };
 }
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1:54321");
   let rawBytes: Buffer<ArrayBuffer>;
   try {
@@ -472,4 +472,7 @@ createServer(async (req, res) => {
     limit = Number(queries.find((q) => q.method === "limit")?.values[0] ?? 25);
   if (after && !offset) return fail(404);
   return send(200, { total, rows: result.slice(offset, offset + limit) });
-}).listen(54321, "127.0.0.1");
+});
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.listen(54321, "127.0.0.1");
