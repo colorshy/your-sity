@@ -113,6 +113,20 @@ export type Message = Base & {
   sender_id: string;
   sequence: number;
   body: string;
+  reply_to_id?: string | null;
+  edited_at?: string | null;
+  deleted_at?: string | null;
+};
+export type MessageAttachment = Base & {
+  dialog_id: string;
+  message_id: string;
+  file_id: string;
+  owner_id: string;
+  file_name: string;
+  mime: string;
+  bytes: number;
+  position: number;
+  ready: boolean;
 };
 export type Notification = Base & {
   recipient_id: string;
@@ -147,6 +161,7 @@ export type Rows = {
   friendships: Friendship;
   dialogs: Dialog;
   messages: Message;
+  message_attachments: MessageAttachment;
   user_preferences: UserPreference;
   message_reports: MessageReport;
   moderation_decisions: ModerationDecision;
@@ -165,6 +180,7 @@ export type Page = {
 export interface Repository {
   readonly supportsFriendships?: boolean;
   readonly supportsMessages?: boolean;
+  readonly supportsMessageAttachments?: boolean;
   readonly supportsPreferences?: boolean;
   readonly supportsMessageReports?: boolean;
   readonly supportsModerationHistory?: boolean;

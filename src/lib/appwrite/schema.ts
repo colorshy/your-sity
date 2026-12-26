@@ -78,6 +78,20 @@ export const fields: Record<Table, Record<string, string[]>> = {
     sender_id: ["sender_id"],
     sequence: ["sequence"],
     body: ["body"],
+    reply_to_id: ["reply_to_id"],
+    edited_at: ["edited_at"],
+    deleted_at: ["deleted_at"],
+  },
+  message_attachments: {
+    dialog_id: ["dialog_id"],
+    message_id: ["message_id"],
+    file_id: ["file_id"],
+    owner_id: ["owner_id"],
+    file_name: ["file_name"],
+    mime: ["mime"],
+    bytes: ["bytes"],
+    position: ["position"],
+    ready: ["ready"],
   },
   user_preferences: {
     user_id: ["user_id"],
@@ -124,6 +138,7 @@ export const uniqueFields: Partial<Record<Table, string[]>> = {
   bookmarks: ["user_id", "post_id"],
   connections: ["user_id", "target_id", "kind"],
   messages: ["dialog_id", "sequence"],
+  message_attachments: ["file_id"],
   user_preferences: ["user_id"],
 };
 export const tables = Object.keys(fields) as Table[];
@@ -136,6 +151,7 @@ export function tablesForProject(isolated: boolean) {
             "friendships",
             "dialogs",
             "messages",
+            "message_attachments",
             "user_preferences",
             "message_reports",
             "moderation_decisions",
@@ -261,6 +277,8 @@ export function inspectSchema(
       ((table === "profiles" && field === "social_version") ||
         (table === "comments" && field === "parent_id") ||
         (table === "reports" && field === "comment_id") ||
+        (table === "messages" &&
+          ["reply_to_id", "edited_at", "deleted_at"].includes(field)) ||
         (table === "message_reports" &&
           ["description", "reviewer_id"].includes(field)) ||
         (table === "notifications" &&
@@ -284,10 +302,15 @@ export function inspectSchema(
         "friendships",
         "dialogs",
         "messages",
+        "message_attachments",
         "user_preferences",
         "message_reports",
         "moderation_decisions",
       ].includes(table) &&
+      !(
+        table === "messages" &&
+        ["reply_to_id", "edited_at", "deleted_at"].includes(field)
+      ) &&
       !(
         table === "notifications" && ["post_id", "comment_id"].includes(field)
       ) &&
@@ -302,9 +325,15 @@ export function inspectSchema(
       );
     const capacity = stringCapacity(c);
     const minimum =
-      field === "last_message_at"
+      field === "last_message_at" || ["edited_at", "deleted_at"].includes(field)
         ? 24
-        : field === "body"
+        : field === "file_name"
+          ? 120
+          : field === "mime"
+            ? table === "message_attachments"
+              ? 64
+              : 32
+            : field === "body"
           ? table === "posts"
             ? 5000
             : 2000
@@ -377,6 +406,7 @@ export function inspectSchema(
     table === "post_media" ||
     table === "friendships" ||
     table === "dialogs" ||
+    table === "message_attachments" ||
     table === "message_reports" ||
     table === "moderation_decisions"
   ) {
@@ -387,7 +417,9 @@ export function inspectSchema(
           ? [["post_id"], ["post_id", "position"]]
           : table === "dialogs"
             ? [["left_id"], ["right_id"]]
-            : table === "message_reports"
+            : table === "message_attachments"
+              ? [["message_id"], ["dialog_id"]]
+              : table === "message_reports"
               ? [["status"], ["dialog_id"], ["reported_user_id"]]
               : table === "moderation_decisions"
                 ? [["report_id"], ["reviewer_id"]]

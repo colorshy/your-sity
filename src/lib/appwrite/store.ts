@@ -7,6 +7,7 @@ type OptionalTable =
   | "friendships"
   | "dialogs"
   | "messages"
+  | "message_attachments"
   | "user_preferences"
   | "message_reports"
   | "moderation_decisions";
@@ -25,6 +26,9 @@ export class AppwriteRepository implements Repository {
     return Boolean(
       this.schemas.dialogs && this.schemas.messages && this.supportsFriendships,
     );
+  }
+  get supportsMessageAttachments() {
+    return Boolean(this.schemas.message_attachments && this.supportsMessages);
   }
   get supportsPreferences() {
     return Boolean(this.schemas.user_preferences);
@@ -50,6 +54,11 @@ export class AppwriteRepository implements Repository {
     };
     for (const [field, key] of Object.entries(this.schema(table).keys))
       value[field] = row[key];
+    if (table === "messages") {
+      value.reply_to_id ??= null;
+      value.edited_at ??= null;
+      value.deleted_at ??= null;
+    }
     if (table === "communities") {
       if (typeof row.category === "string") value.category = row.category;
       value.description_kk ??= "";

@@ -1,6 +1,7 @@
 import { getRepository, apiClient } from "@/lib/appwrite/server";
 import { Storage } from "node-appwrite";
 import { mediaBucket } from "@/lib/appwrite/media-limits";
+import { messageBucket } from "@/lib/appwrite/message-files";
 import { verifyMvp5Bucket, type BucketMetadata } from "@/lib/migrations/mvp5";
 import { deploymentIssues } from "@/lib/operations/config";
 import { verifyBackend } from "@/lib/operations/readiness";
@@ -8,7 +9,10 @@ import { operationLog } from "@/lib/operations/log";
 import { appwriteConfig, isolatedProjectId } from "@/lib/appwrite/config";
 import { TablesDB } from "node-appwrite";
 import { tables, type TableMetadata } from "@/lib/appwrite/schema";
-import { verifyIsolatedTable } from "@/lib/migrations/isolated-bootstrap";
+import {
+  verifyIsolatedTable,
+  verifyMessageBucket,
+} from "@/lib/migrations/isolated-bootstrap";
 export const dynamic = "force-dynamic";
 let snapshot: { at: number; result: Promise<boolean> } | undefined;
 async function ready() {
@@ -31,6 +35,11 @@ async function ready() {
             })) as unknown as TableMetadata,
           ),
         ),
+      );
+      verifyMessageBucket(
+        (await new Storage(apiClient()).getBucket({
+          bucketId: messageBucket,
+        })) as unknown as BucketMetadata,
       );
     }
     verifyMvp5Bucket(

@@ -147,24 +147,28 @@ const server = createServer(async (req, res) => {
     throw error;
   }
   const raw = rawBytes.toString();
-  if (
-    url.pathname === "/v1/storage/buckets/your-city-post-media" &&
-    req.method === "GET"
-  ) {
+  const bucketPath = url.pathname.match(
+    /^\/v1\/storage\/buckets\/(your-city-post-media|your-city-message-files)$/,
+  );
+  if (bucketPath && req.method === "GET") {
     if (req.headers["x-appwrite-key"] !== "test-server-key") {
       res.writeHead(401);
       res.end();
       return;
     }
+    const bucketId = bucketPath[1];
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
-        $id: "your-city-post-media",
+        $id: bucketId,
         enabled: true,
         fileSecurity: true,
         $permissions: [],
         maximumFileSize: 5 * 1024 * 1024,
-        allowedFileExtensions: ["jpg", "png", "webp"],
+        allowedFileExtensions:
+          bucketId === "your-city-message-files"
+            ? ["jpg", "png", "webp", "pdf", "txt"]
+            : ["jpg", "png", "webp"],
         antivirus: true,
         stripMetadata: true,
       }),
@@ -172,7 +176,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   const mediaPath = url.pathname.match(
-    /^\/v1\/storage\/buckets\/your-city-post-media\/files(?:\/([a-zA-Z0-9._-]+)(?:\/(view))?)?$/,
+    /^\/v1\/storage\/buckets\/(your-city-post-media|your-city-message-files)\/files(?:\/([a-zA-Z0-9._-]+)(?:\/(view))?)?$/,
   );
   if (mediaPath) {
     if (req.headers["x-appwrite-key"] !== "test-server-key") {
@@ -180,7 +184,8 @@ const server = createServer(async (req, res) => {
       res.end();
       return;
     }
-    const fileId = mediaPath[1];
+    const bucketId = mediaPath[1];
+    const fileId = mediaPath[2];
     if (req.method === "POST") {
       const form = await new Request(url, {
         method: "POST",
@@ -195,8 +200,9 @@ const server = createServer(async (req, res) => {
         return;
       }
       const chunk = Buffer.from(await file.arrayBuffer());
-      const current = mediaFiles.get(id) ?? Buffer.alloc(0);
-      mediaFiles.set(id, Buffer.concat([current, chunk]));
+      const key = `${bucketId}:${id}`;
+      const current = mediaFiles.get(key) ?? Buffer.alloc(0);
+      mediaFiles.set(key, Buffer.concat([current, chunk]));
       const total = Number(
         String(req.headers["content-range"] ?? "").split("/")[1],
       );
@@ -204,24 +210,24 @@ const server = createServer(async (req, res) => {
       res.end(
         JSON.stringify({
           $id: id,
-          chunksUploaded: mediaFiles.get(id)!.length >= total ? 2 : 1,
-          chunksTotal: mediaFiles.get(id)!.length >= total ? 2 : 2,
+          chunksUploaded: mediaFiles.get(key)!.length >= total ? 2 : 1,
+          chunksTotal: mediaFiles.get(key)!.length >= total ? 2 : 2,
         }),
       );
       return;
     }
     if (
       req.method === "GET" &&
-      mediaPath[2] === "view" &&
+      mediaPath[3] === "view" &&
       fileId &&
-      mediaFiles.has(fileId)
+      mediaFiles.has(`${bucketId}:${fileId}`)
     ) {
       res.writeHead(200, { "content-type": "application/octet-stream" });
-      res.end(mediaFiles.get(fileId));
+      res.end(mediaFiles.get(`${bucketId}:${fileId}`));
       return;
     }
     if (req.method === "DELETE" && fileId) {
-      mediaFiles.delete(fileId);
+      mediaFiles.delete(`${bucketId}:${fileId}`);
       res.writeHead(204);
       res.end();
       return;

@@ -40,6 +40,20 @@ export async function verifyBackend(repo: Repository) {
           ),
         ]
       : []),
+    ...(repo.supportsMessageAttachments
+      ? [
+          repo.list(
+            "message_attachments",
+            [{ field: "message_id", value: probe }],
+            { limit: 1 },
+          ),
+          repo.list(
+            "message_attachments",
+            [{ field: "dialog_id", value: probe }],
+            { limit: 1 },
+          ),
+        ]
+      : []),
     ...(repo.supportsFriendships
       ? ["requester_id", "recipient_id"].map((field) =>
           repo.list(

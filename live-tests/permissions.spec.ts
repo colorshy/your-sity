@@ -145,6 +145,7 @@ test("live moderator decisions, forged ownership and direct Appwrite private-tab
         "friendships",
         "dialogs",
         "messages",
+        "message_attachments",
         "user_preferences",
         "message_reports",
         "moderation_decisions",

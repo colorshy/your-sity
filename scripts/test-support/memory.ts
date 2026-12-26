@@ -15,6 +15,9 @@ export class Memory implements Repository {
   get supportsMessages() {
     return true;
   }
+  get supportsMessageAttachments() {
+    return true;
+  }
   get supportsPreferences() {
     return true;
   }

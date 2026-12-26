@@ -2,6 +2,11 @@ import { inspectSchema, tables, type TableMetadata } from "../appwrite/schema";
 import { safeTablePolicy } from "../appwrite/policy";
 import type { Table } from "../appwrite/types";
 import { mediaBucket, maxImageBytes } from "../appwrite/media-limits";
+import {
+  allowedAttachmentExtensions,
+  maxAttachmentBytes,
+  messageBucket,
+} from "../appwrite/message-files";
 import { isolatedProjectId } from "../appwrite/config";
 import {
   mvp5Columns,
@@ -203,9 +208,30 @@ export const definitions: Record<Table, Definition> = {
       string("sender_id"),
       { key: "sequence", type: "integer", required: true },
       string("body", 2000),
+      string("reply_to_id", 36, false),
+      string("edited_at", 32, false),
+      string("deleted_at", 32, false),
     ],
     indexes: [
       index("yc_message_sequence", ["dialog_id", "sequence"], "unique"),
+    ],
+  },
+  message_attachments: {
+    columns: [
+      string("dialog_id"),
+      string("message_id"),
+      string("file_id"),
+      string("owner_id"),
+      string("file_name", 120),
+      string("mime", 64),
+      { key: "bytes", type: "integer", required: true },
+      { key: "position", type: "integer", required: true },
+      boolean("ready"),
+    ],
+    indexes: [
+      index("yc_msg_att_file", ["file_id"], "unique"),
+      index("yc_msg_att_message", ["message_id"]),
+      index("yc_msg_att_dialog", ["dialog_id"]),
     ],
   },
   user_preferences: {
@@ -323,8 +349,24 @@ export type BootstrapSnapshot = {
   database?: { $id: string; enabled: boolean };
   tables: TableMetadata[];
   bucket?: BucketMetadata;
+  messageBucket?: BucketMetadata;
   rows: Record<string, Record<string, unknown> | undefined>;
 };
+const optionalMessageColumns = ["reply_to_id", "edited_at", "deleted_at"] as const;
+export function verifyMessageBucket(bucket: BucketMetadata) {
+  if (
+    bucket.$id !== messageBucket ||
+    !bucket.enabled ||
+    !bucket.fileSecurity ||
+    bucket.$permissions.length ||
+    bucket.maximumFileSize !== maxAttachmentBytes ||
+    !bucket.antivirus ||
+    !bucket.stripMetadata ||
+    bucket.allowedFileExtensions.slice().sort().join(",") !==
+      [...allowedAttachmentExtensions].sort().join(",")
+  )
+    throw new Error("Unsafe message attachment bucket configuration");
+}
 export function planIsolatedBootstrap(snapshot: BootstrapSnapshot) {
   if (
     snapshot.database &&
@@ -349,6 +391,7 @@ export function planIsolatedBootstrap(snapshot: BootstrapSnapshot) {
     if (
       snapshot.tables.length ||
       snapshot.bucket ||
+      snapshot.messageBucket ||
       Object.keys(snapshot.rows).length
     )
       throw new Error("Orphan resources without isolated database");
@@ -356,11 +399,42 @@ export function planIsolatedBootstrap(snapshot: BootstrapSnapshot) {
   }
   for (const table of tables) {
     const meta = present.get(table);
-    if (meta) verifyIsolatedTable(table, meta);
-    else operations.push("create-table:" + table);
+    if (meta) {
+      if (table === "messages") {
+        const missing = optionalMessageColumns.filter(
+          (key) => !meta.columns.some((c) => c.key === key),
+        );
+        if (missing.length) {
+          const synthetic: TableMetadata = {
+            ...meta,
+            columns: [
+              ...meta.columns,
+              ...missing.map((key) => ({
+                key,
+                type: "string",
+                size: key === "reply_to_id" ? 36 : 32,
+                status: "available",
+                required: false,
+                array: false,
+                default: null,
+              })),
+            ],
+          };
+          verifyIsolatedTable(table, synthetic);
+          for (const key of missing)
+            operations.push("create-column:messages." + key);
+        } else {
+          verifyIsolatedTable(table, meta);
+        }
+      } else {
+        verifyIsolatedTable(table, meta);
+      }
+    } else operations.push("create-table:" + table);
   }
   if (snapshot.bucket) verifyMvp5Bucket(snapshot.bucket);
   else operations.push("create-bucket:" + mediaBucket);
+  if (snapshot.messageBucket) verifyMessageBucket(snapshot.messageBucket);
+  else operations.push("create-bucket:" + messageBucket);
   for (const seed of seedRows) {
     const row = snapshot.rows[seed.table + ":" + seed.id];
     if (row) {
@@ -378,6 +452,17 @@ export const isolatedBucketDefinition = {
   enabled: true,
   maximumFileSize: maxImageBytes,
   allowedFileExtensions: ["jpg", "png", "webp"],
+  antivirus: true,
+  stripMetadata: true,
+};
+export const isolatedMessageBucketDefinition = {
+  bucketId: messageBucket,
+  name: "Your City message files",
+  permissions: [],
+  fileSecurity: true,
+  enabled: true,
+  maximumFileSize: maxAttachmentBytes,
+  allowedFileExtensions: [...allowedAttachmentExtensions],
   antivirus: true,
   stripMetadata: true,
 };

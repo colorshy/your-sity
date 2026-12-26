@@ -12,11 +12,20 @@ import type {
   Dialog,
   FriendOperation,
   DmPolicy,
+  Message,
+  MessageAttachment,
   MessageReportCategory,
   ModerationDecision,
   ModerationReportType,
 } from "./types";
 import { draftLifetimeMs } from "./media-limits";
+import {
+  isAttachmentMime,
+  isImageAttachment,
+  maxAttachmentBytes,
+  maxAttachmentsPerMessage,
+  sanitizeFileName,
+} from "./message-files";
 import { rankForYou } from "../recommendations";
 import { BackendUnavailableError } from "./provider-boundary";
 import { AccessError, owner, text, validId } from "./policy";
@@ -52,6 +61,44 @@ export type ModerationQueueFilters = {
 };
 export type ModerationHistoryItem = ModerationDecision & {
   reviewer_name: string;
+};
+export type MessageReplyPreview =
+  | {
+      status: "ok";
+      id: string;
+      senderName: string;
+      body: string;
+      hasAttachments: boolean;
+    }
+  | { status: "deleted" }
+  | { status: "unavailable" };
+export type ChatAttachment = {
+  id: string;
+  fileId: string;
+  fileName: string;
+  mime: string;
+  bytes: number;
+  isImage: boolean;
+  url: string;
+};
+export type ChatMessage = Message & {
+  mine: boolean;
+  read: boolean;
+  deleted: boolean;
+  edited: boolean;
+  replyTo: MessageReplyPreview | null;
+  attachments: ChatAttachment[];
+};
+export type ChatSearchResult = {
+  id: string;
+  sequence: number;
+  senderId: string;
+  senderName: string;
+  mine: boolean;
+  body: string;
+  created_at: string;
+  edited: boolean;
+  attachmentCount: number;
 };
 const DM_POLICIES: readonly DmPolicy[] = ["everyone", "friends", "nobody"];
 const MESSAGE_REPORT_CATEGORIES: readonly MessageReportCategory[] = [
@@ -930,14 +977,110 @@ export class CityService {
       muted: project(mutedIds),
     };
   }
+  async reserveMessageAttachment(
+    peerUid: string,
+    fileId: string,
+    meta: {
+      draft_id: string;
+      file_name: string;
+      mime: string;
+      bytes: number;
+      position: number;
+    },
+  ): Promise<MessageAttachment> {
+    if (
+      !this.repo.supportsMessageAttachments ||
+      !validId(peerUid) ||
+      !validId(fileId) ||
+      !validId(meta.draft_id) ||
+      !Number.isInteger(meta.position) ||
+      meta.position < 0 ||
+      meta.position >= maxAttachmentsPerMessage ||
+      !isAttachmentMime(meta.mime) ||
+      !Number.isSafeInteger(meta.bytes) ||
+      meta.bytes < (meta.mime === "text/plain" ? 1 : 16) ||
+      meta.bytes > maxAttachmentBytes
+    )
+      throw new AccessError("Invalid input");
+    const fileName = sanitizeFileName(meta.file_name);
+    return this.messageTransaction(async (svc, repo) => {
+      await svc.messagePeer(peerUid, true);
+      if (!(await svc.canMessagePeer(peerUid)))
+        throw new AccessError("Recipient messaging restricted");
+      const { key } = await svc.dialogBetween(peerUid);
+      if (
+        (await repo.get("message_attachments", fileId)) ||
+        (await repo.get("messages", meta.draft_id))
+      )
+        throw new AccessError();
+      const pending = await repo.list(
+        "message_attachments",
+        [{ field: "message_id", value: meta.draft_id }],
+        { limit: maxAttachmentsPerMessage + 1 },
+      );
+      if (
+        pending.length >= maxAttachmentsPerMessage ||
+        pending.some(
+          (item) =>
+            item.owner_id !== this.actor.id ||
+            item.dialog_id !== key ||
+            item.position === meta.position ||
+            item.file_id === fileId,
+        )
+      )
+        throw new AccessError();
+      return repo.create("message_attachments", fileId, {
+        dialog_id: key,
+        message_id: meta.draft_id,
+        file_id: fileId,
+        owner_id: this.actor.id,
+        file_name: fileName,
+        mime: meta.mime,
+        bytes: meta.bytes,
+        position: meta.position,
+        ready: false,
+      });
+    });
+  }
+  async attachmentForFile(fileId: string): Promise<MessageAttachment> {
+    if (!this.repo.supportsMessageAttachments || !validId(fileId))
+      throw new AccessError();
+    const rows = await this.repo.list(
+      "message_attachments",
+      [{ field: "file_id", value: fileId }],
+      { limit: 2 },
+    );
+    if (rows.length !== 1 || !rows[0].ready) throw new AccessError();
+    const att = rows[0];
+    const dialog = await this.repo.get("dialogs", att.dialog_id);
+    if (
+      !dialog ||
+      (this.actor.id !== dialog.left_id && this.actor.id !== dialog.right_id)
+    )
+      throw new AccessError();
+    const peerUid =
+      dialog.left_id === this.actor.id ? dialog.right_id : dialog.left_id;
+    await this.messagePeer(peerUid, false);
+    const msg = await this.repo.get("messages", att.message_id);
+    if (
+      !msg ||
+      msg.dialog_id !== dialog.id ||
+      msg.sender_id !== att.owner_id ||
+      msg.deleted_at
+    )
+      throw new AccessError();
+    return att;
+  }
   async chat(uid: string, before?: number) {
-    const peer = await this.messagePeer(uid);
-    const [{ dialog }, canSend, myPrefs, peerPrefs] = await Promise.all([
-      this.dialogBetween(uid),
-      this.canMessagePeer(uid),
-      this.preferences(this.actor.id),
-      this.preferences(uid),
-    ]);
+    const [peer, myProfile, { dialog }, canSend, myPrefs, peerPrefs] =
+      await Promise.all([
+        this.messagePeer(uid),
+        this.resident(),
+        this.dialogBetween(uid),
+        this.canMessagePeer(uid),
+        this.preferences(this.actor.id),
+        this.preferences(uid),
+      ]);
     const receiptsShared = myPrefs.read_receipts && peerPrefs.read_receipts;
     if (!dialog) {
       return {
@@ -946,7 +1089,7 @@ export class CityService {
         readReceiptsEnabled: myPrefs.read_receipts,
         receiptsShared,
         lastSent: 0,
-        messages: [],
+        messages: [] as ChatMessage[],
         older: null,
         readThrough: null,
       };
@@ -968,17 +1111,99 @@ export class CityService {
           { limit: sequence.length },
         )
       : [];
+    const sorted = history.sort((a, b) => a.sequence - b.sequence);
+    const byId = new Map<string, Message>(sorted.map((row) => [row.id, row]));
+    const missingReplyIds = [
+      ...new Set(
+        sorted.flatMap((row) =>
+          !row.deleted_at && row.reply_to_id && !byId.has(row.reply_to_id)
+            ? [row.reply_to_id]
+            : [],
+        ),
+      ),
+    ];
+    const replyRows = missingReplyIds.length
+      ? await this.rowsByIds("messages", "id", missingReplyIds)
+      : [];
+    for (const ref of replyRows) byId.set(ref.id, ref);
+    const activeIds = [
+      ...new Set([
+        ...sorted.filter((row) => !row.deleted_at).map((row) => row.id),
+        ...sorted.flatMap((row) => {
+          if (row.deleted_at || !row.reply_to_id) return [];
+          const ref = byId.get(row.reply_to_id);
+          return ref && ref.dialog_id === dialog.id && !ref.deleted_at
+            ? [ref.id]
+            : [];
+        }),
+      ]),
+    ];
+    const attachmentRows =
+      this.repo.supportsMessageAttachments && activeIds.length
+        ? await this.rowsByIds("message_attachments", "message_id", activeIds)
+        : [];
+    const attachmentsByMessage = new Map<string, MessageAttachment[]>();
+    for (const att of attachmentRows) {
+      if (!att.ready || att.dialog_id !== dialog.id) continue;
+      const list = attachmentsByMessage.get(att.message_id) ?? [];
+      list.push(att);
+      attachmentsByMessage.set(att.message_id, list);
+    }
     const receipts = this.dialogReceipts(dialog);
-    const messages = history
-      .sort((a, b) => a.sequence - b.sequence)
-      .map((row) => ({
+    const messages: ChatMessage[] = sorted.map((row) => {
+      const deleted = Boolean(row.deleted_at);
+      const edited = !deleted && Boolean(row.edited_at);
+      const attachments: ChatAttachment[] = deleted
+        ? []
+        : (attachmentsByMessage.get(row.id) ?? [])
+            .filter((att) => att.owner_id === row.sender_id)
+            .sort((a, b) => a.position - b.position)
+            .map((att) => ({
+              id: att.id,
+              fileId: att.file_id,
+              fileName: att.file_name,
+              mime: att.mime,
+              bytes: att.bytes,
+              isImage: isImageAttachment(att.mime),
+              url: "/api/messages/files/" + att.file_id,
+            }));
+      let replyTo: MessageReplyPreview | null = null;
+      if (!deleted && row.reply_to_id) {
+        const ref = byId.get(row.reply_to_id);
+        if (!ref || ref.dialog_id !== dialog.id) {
+          replyTo = { status: "unavailable" };
+        } else if (ref.deleted_at) {
+          replyTo = { status: "deleted" };
+        } else {
+          const refAttachments = (attachmentsByMessage.get(ref.id) ?? []).filter(
+            (att) => att.owner_id === ref.sender_id,
+          );
+          replyTo = {
+            status: "ok",
+            id: ref.id,
+            senderName:
+              ref.sender_id === this.actor.id
+                ? myProfile.display_name
+                : peer.display_name,
+            body: ref.body.slice(0, 140),
+            hasAttachments: refAttachments.length > 0,
+          };
+        }
+      }
+      return {
         ...row,
+        body: deleted ? "" : row.body,
         mine: row.sender_id === this.actor.id,
         read:
           row.sender_id === this.actor.id
             ? receiptsShared && row.sequence <= receipts.peer
             : row.sequence <= receipts.mine,
-      }));
+        deleted,
+        edited,
+        replyTo,
+        attachments,
+      };
+    });
     const readThrough =
       messages.findLast((row) => !row.mine && !row.read)?.id ?? null;
     return {
@@ -991,6 +1216,88 @@ export class CityService {
       messages,
       older: start > 1 ? start : null,
       readThrough,
+    };
+  }
+  async searchChat(
+    uid: string,
+    rawQuery: string,
+    page = 1,
+  ): Promise<{
+    peer: { id: string; display_name: string };
+    results: ChatSearchResult[];
+    more: boolean;
+    total: number;
+  }> {
+    if (!this.repo.supportsMessages || !Number.isInteger(page) || page < 1)
+      throw new AccessError("Invalid search query");
+    const needle = rawQuery.trim().normalize("NFC");
+    if (!needle || needle.length > 80)
+      throw new AccessError("Invalid search query");
+    const lowerNeedle = needle.toLocaleLowerCase();
+    const [peer, myProfile, { dialog }] = await Promise.all([
+      this.messagePeer(uid),
+      this.resident(),
+      this.dialogBetween(uid),
+    ]);
+    if (!dialog) return { peer, results: [], more: false, total: 0 };
+    const [allMessages, allAttachments] = await Promise.all([
+      this.allRows("messages", [{ field: "dialog_id", value: dialog.id }]),
+      this.repo.supportsMessageAttachments
+        ? this.allRows("message_attachments", [
+            { field: "dialog_id", value: dialog.id },
+          ])
+        : Promise.resolve([] as MessageAttachment[]),
+    ]);
+    const attsByMessage = new Map<string, MessageAttachment[]>();
+    for (const att of allAttachments) {
+      if (!att.ready) continue;
+      const list = attsByMessage.get(att.message_id) ?? [];
+      list.push(att);
+      attsByMessage.set(att.message_id, list);
+    }
+    const matches = allMessages
+      .filter((msg) => {
+        if (msg.deleted_at) return false;
+        const msgAtts = (attsByMessage.get(msg.id) ?? []).filter(
+          (att) => att.owner_id === msg.sender_id,
+        );
+        return (
+          msg.body.normalize("NFC").toLocaleLowerCase().includes(lowerNeedle) ||
+          msgAtts.some((att) =>
+            att.file_name
+              .normalize("NFC")
+              .toLocaleLowerCase()
+              .includes(lowerNeedle),
+          )
+        );
+      })
+      .sort((a, b) => b.sequence - a.sequence);
+    const offset = pageOffset(page);
+    const sliced = matches.slice(offset, offset + 20);
+    const results: ChatSearchResult[] = sliced.map((msg) => {
+      const attachmentCount = (attsByMessage.get(msg.id) ?? []).filter(
+        (att) => att.owner_id === msg.sender_id,
+      ).length;
+      return {
+        id: msg.id,
+        sequence: msg.sequence,
+        senderId: msg.sender_id,
+        senderName:
+          msg.sender_id === this.actor.id
+            ? myProfile.display_name
+            : peer.display_name,
+        mine: msg.sender_id === this.actor.id,
+        body: msg.body,
+        created_at: msg.created_at,
+        edited: Boolean(msg.edited_at),
+        attachmentCount,
+      };
+    });
+    return {
+      peer,
+      results,
+      more: matches.length > offset + 20,
+      total: matches.length,
     };
   }
   private async messageTransaction<T>(
@@ -1012,10 +1319,20 @@ export class CityService {
       }
     }
   }
-  async sendMessage(uid: string, body: string, requestId: string) {
+  async sendMessage(
+    uid: string,
+    body: string,
+    requestId: string,
+    options?: { replyToId?: string; draftId?: string },
+  ) {
     if (!this.repo.supportsMessages || !validId(requestId))
       throw new AccessError();
-    const content = text(body, 1, 2000);
+    const replyToId = options?.replyToId?.trim() || "";
+    const draftId = options?.draftId?.trim() || "";
+    if (replyToId && !validId(replyToId)) throw new AccessError("Invalid input");
+    if (draftId && (!this.repo.supportsMessageAttachments || !validId(draftId)))
+      throw new AccessError("Invalid input");
+    const content = draftId ? text(body, 0, 2000) : text(body, 1, 2000);
     await this.messageTransaction(async (svc, repo) => {
       await svc.messagePeer(uid, true);
       if (!(await svc.canMessagePeer(uid)))
@@ -1032,10 +1349,38 @@ export class CityService {
         if (
           existing.dialog_id !== key ||
           existing.sender_id !== this.actor.id ||
-          existing.body !== content
+          existing.body !== content ||
+          (existing.reply_to_id ?? null) !== (replyToId || null)
         )
           throw new AccessError();
         return;
+      }
+      if (replyToId) {
+        const targetMsg = await repo.get("messages", replyToId);
+        if (!targetMsg || targetMsg.dialog_id !== key || targetMsg.deleted_at)
+          throw new AccessError();
+      }
+      if (draftId) {
+        const staged = await svc.allRows("message_attachments", [
+          { field: "message_id", value: draftId },
+        ]);
+        if (
+          staged.length < 1 ||
+          staged.length > maxAttachmentsPerMessage ||
+          staged.some(
+            (item) =>
+              !item.ready ||
+              item.owner_id !== this.actor.id ||
+              item.dialog_id !== key ||
+              Date.parse(item.created_at) <= Date.now() - draftLifetimeMs,
+          )
+        )
+          throw new AccessError();
+        if (!content && !staged.length) throw new AccessError("Invalid input");
+        for (const item of staged)
+          await repo.update("message_attachments", item.id, {
+            message_id: messageId,
+          });
       }
 
       const sequence =
@@ -1062,8 +1407,77 @@ export class CityService {
         sender_id: this.actor.id,
         sequence,
         body: content,
+        reply_to_id: replyToId || null,
+        edited_at: null,
+        deleted_at: null,
       });
       await svc.notify(uid, "direct_message", messageId);
+    });
+  }
+  async editMessage(uid: string, messageId: string, body: string) {
+    if (!this.repo.supportsMessages || !validId(uid) || !validId(messageId))
+      throw new AccessError();
+    const content = text(body, 0, 2000);
+    await this.messageTransaction(async (svc, repo) => {
+      await svc.messagePeer(uid, true);
+      const { dialog } = await svc.dialogBetween(uid);
+      const msg = await repo.get("messages", messageId);
+      if (!dialog || !msg || msg.dialog_id !== dialog.id || msg.deleted_at)
+        throw new AccessError();
+      owner(this.actor.id, msg.sender_id);
+      if (!content) {
+        const hasAttachments = repo.supportsMessageAttachments
+          ? (
+              await svc.allRows("message_attachments", [
+                { field: "message_id", value: messageId },
+              ])
+            ).some(
+              (att) =>
+                att.ready &&
+                att.owner_id === this.actor.id &&
+                att.dialog_id === dialog.id,
+            )
+          : false;
+        if (!hasAttachments) throw new AccessError("Invalid input");
+      }
+      if (msg.body === content) return;
+      await repo.update("messages", messageId, {
+        body: content,
+        edited_at: new Date().toISOString(),
+      });
+    });
+  }
+  async deleteMessage(
+    uid: string,
+    messageId: string,
+  ): Promise<{ deletedFileIds: string[] }> {
+    if (!this.repo.supportsMessages || !validId(uid) || !validId(messageId))
+      throw new AccessError();
+    return this.messageTransaction(async (svc, repo) => {
+      await svc.messagePeer(uid, true);
+      const { dialog } = await svc.dialogBetween(uid);
+      const msg = await repo.get("messages", messageId);
+      if (!dialog || !msg || msg.dialog_id !== dialog.id)
+        throw new AccessError();
+      owner(this.actor.id, msg.sender_id);
+      if (msg.deleted_at) return { deletedFileIds: [] };
+      const deletedFileIds: string[] = [];
+      if (repo.supportsMessageAttachments) {
+        const attachments = await svc.allRows("message_attachments", [
+          { field: "message_id", value: messageId },
+        ]);
+        for (const att of attachments) {
+          if (att.owner_id === this.actor.id && att.dialog_id === dialog.id) {
+            await repo.update("message_attachments", att.id, { ready: false });
+            deletedFileIds.push(att.file_id);
+          }
+        }
+      }
+      await repo.update("messages", messageId, {
+        body: "[deleted]",
+        deleted_at: new Date().toISOString(),
+      });
+      return { deletedFileIds };
     });
   }
   async readMessages(uid: string, through: string) {
@@ -1114,6 +1528,7 @@ export class CityService {
         message.sender_id !== peerUid
       )
         throw new AccessError();
+      if (message.deleted_at) throw new AccessError("Deleted message");
       const reportId = membershipId(
         this.actor.id,
         JSON.stringify(["msg_report", dialog.id, messageId]),
