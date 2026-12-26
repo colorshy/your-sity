@@ -207,6 +207,12 @@ export async function Notice({
       {message === "resolved" && (
         <p role="status">{t("Шешім сақталды.", "Решение сохранено.")}</p>
       )}
+      {message === "edited" && (
+        <p role="status">{t("Хабар өзгертілді.", "Сообщение изменено.")}</p>
+      )}
+      {message === "deleted" && (
+        <p role="status">{t("Хабар өшірілді.", "Сообщение удалено.")}</p>
+      )}
     </>
   );
 }

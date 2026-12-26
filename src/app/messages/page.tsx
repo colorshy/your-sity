@@ -32,7 +32,10 @@ export default async function Page() {
           "Чтобы начать новый чат, откройте профиль жителя.",
         )}
       </p>
-      <Link href="/friends">{t("Достар", "Друзья")}</Link>
+      <div className="header-actions messages-inbox-actions">
+        <Link href="/friends">{t("Достар", "Друзья")}</Link>
+        <Link href="/people">{t("Қала тұрғындары", "Жители города")}</Link>
+      </div>
       {dialogs.length ? (
         <ul className="profile-people">
           {dialogs.map(({ uid, name, unread, at }) => (
