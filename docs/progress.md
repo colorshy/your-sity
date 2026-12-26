@@ -742,3 +742,20 @@ Fresh local verification on Node `v24.22.1` / npm `11.19.1` (system Chrome via `
 - Targeted rerun (`npx playwright test tests/demo.spec.ts:48 tests/multiuser.spec.ts:512 --project=tablet --reporter=list`): 2/2 passed (52.2s). Combined coverage: 93/93 tests passing locally.
 
 Remaining gates before hosted beta: GitHub synchronization approval, `message_reports` retention/expiry approval, approved 3-table isolated Appwrite migration in `6ab4b121002386b3d769`, Vercel/Appwrite readback, `/api/ready`, and hosted multi-account acceptance (`live-tests/permissions.spec.ts`).
+
+## MVP 6.1 — Messenger 2.0 (replies, editing, deletion, attachments, search)
+
+Based on `08ec4b85901b4ebf31e936cef115e980bd63ec89`. All MVP 5.7–6.0.1 functionality (5-item mobile navigation, `/people` directory, unread counters, privacy preferences, reciprocal receipts, minimized message reporting, and moderation dashboard) is preserved. No push, deployment, cloud migration or Production change was performed.
+
+- **Replies, editing, and soft deletion:** Extended `messages` with nullable `reply_to_id`, `edited_at`, and `deleted_at` (zero backfill). Replies display compact quoted previews and handle deleted/unavailable targets gracefully. Authors can edit own messages with an `"изменено"` / `"өзгертілді"` indicator while preserving `sequence` and `created_at`. Soft deletion redacts `body` to `"[deleted]"`, revokes attachment access (`ready=false` + Storage cleanup), turns reply quotes into tombstones, and preserves previously submitted `message_reports` while rejecting new reports on deleted messages.
+- **Attachments (`your-city-message-files` + `message_attachments`):** Supports up to 4 attachments per message (≤5 MiB each, `JPG`/`PNG`/`WebP` via `sharp` + `PDF` `%PDF-...%%EOF` + UTF-8 `TXT` without NUL bytes), 4 MiB chunked uploads (`POST /api/messages/upload`) with progress indicator and localized validation/error alerts, and authenticated downloads (`GET /api/messages/files/[id]`, `nosniff`, `no-store`, `sandbox` CSP, `inline` for images / `attachment` for documents). Existing `your-city-post-media` bucket contract is untouched.
+- **Conversation search (`searchChat`):** Case-insensitive NFC search across own dialog messages and attachment filenames, excluding deleted messages, paginated 20/page with jump links and empty/invalid states.
+- **Bootstrap & readiness:** Isolated contract expanded to 20 tables + `your-city-message-files` (shared remains at 13 tables); `planIsolatedBootstrap` emits 5 additive operations from a 19-table MVP 6.0 snapshot; `live-tests/permissions.spec.ts` covers `message_attachments`.
+
+Fresh local verification on Node `v24.22.1` / npm `11.19.1` (system Chrome via `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`):
+
+- `npm run lint`: passed (0 errors, 0 warnings); `npm run typecheck`: passed; `npm run build`: passed (26/26 routes).
+- Node suites: `test:security` 33/33, `test:social` 59/59, `test:multiuser` 42/42, `test:migration` 11/11, `test:operations` 15/15, `test:deployment` 13/13, `test:bootstrap` 11/11.
+- Initial full Playwright run (96 tests): 90 passed / 6 failed (all 6 in `multiuser.spec.ts:753` and `mvp6-safety.spec.ts:158` due to always-mounted `<textarea>` inside closed `<details class="message-edit">` duplicating message text, plus a `kk-KZ` ICU hydration mismatch on `title`). Fixed in `src/components/backend/messenger-thread.tsx` via lazy mount on `<details onToggle>` and deterministic `Asia/Almaty` formatting.
+- Post-fix targeted rerun (`multiuser.spec.ts:676`, `mvp6-safety.spec.ts`, `mvp61-messenger.spec.ts`): 9/9 passed (4.8m, 0 hydration warnings).
+- Final full Playwright run on MVP 6.1 revision (`npm test -- --reporter=list`): **96 / 96 passed (15.6m, exit 0)** across `tablet`, `desktop`, and `mobile`.

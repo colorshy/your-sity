@@ -196,6 +196,7 @@ test("readiness validates all existing community IDs and query plans without mut
 });
 test("readiness probes all isolated capability tables when flags are enabled", async () => {
   const calls: string[] = [];
+  const attachmentFields: string[] = [];
   const ids = [
     "drivers",
     "discounts",
@@ -208,16 +209,20 @@ test("readiness probes all isolated capability tables when flags are enabled", a
   const repo = {
     supportsFriendships: true,
     supportsMessages: true,
+    supportsMessageAttachments: true,
     supportsPreferences: true,
     supportsMessageReports: true,
     supportsModerationHistory: true,
     get: async () => ({ id: "shymkent" }),
-    list: async (table: string) => {
+    list: async (table: string, filters: { field: string }[] = []) => {
       calls.push(table);
+      if (table === "message_attachments")
+        attachmentFields.push(...filters.map((f) => f.field));
       return table === "communities" ? ids.map((id) => ({ id })) : [];
     },
   } as unknown as Repository;
   await verifyBackend(repo);
+  assert.deepEqual(attachmentFields.sort(), ["dialog_id", "message_id"]);
   assert.deepEqual(
     calls.sort(),
     [
@@ -233,6 +238,8 @@ test("readiness probes all isolated capability tables when flags are enabled", a
       "dialogs",
       "friendships",
       "friendships",
+      "message_attachments",
+      "message_attachments",
       "message_reports",
       "message_reports",
       "message_reports",

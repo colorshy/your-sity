@@ -232,3 +232,26 @@ Before applying to the isolated lab:
    wait for all columns/indexes to become available, require an empty dry-run,
    and verify `/api/ready` plus direct-access denial for anonymous and ordinary
    sessions using `live-tests/permissions.spec.ts` (now bound to `isolatedProjectId`).
+
+## MVP 6.1 — Messenger 2.0 schema & storage proposal (NOT APPLIED)
+
+Target only the isolated Frankfurt project `6ab4b121002386b3d769` and database
+`your_city_db`. **No cloud migration or storage bucket creation has been run.**
+The shared `your-city` project stays pinned at 13 tables (`tablesForProject(false)`).
+From a complete 19-table MVP 6.0 database, `planIsolatedBootstrap` emits exactly
+five operations:
+
+1. `create-column:messages.reply_to_id` (`string`, size `36`, optional, default `null`)
+2. `create-column:messages.edited_at` (`string`, size `32`, optional, default `null`)
+3. `create-column:messages.deleted_at` (`string`, size `32`, optional, default `null`)
+4. `create-table:message_attachments` (enabled, `rowSecurity=false`, `$permissions=[]`):
+   - Columns: `dialog_id` (36, req), `message_id` (36, req), `file_id` (36, req), `owner_id` (36, req), `file_name` (120, req), `mime` (64, req), `bytes` (integer, req), `position` (integer, req), `ready` (boolean, req).
+   - Indexes: unique `yc_msg_att_file` (`file_id`), key `yc_msg_att_message` (`message_id`), key `yc_msg_att_dialog` (`dialog_id`).
+5. `create-bucket:your-city-message-files` (separate from `your-city-post-media` so existing post-media bucket checks stay untouched):
+   - `$permissions=[]`, `fileSecurity=true`, `enabled=true`, `maximumFileSize=5242880` (5 MiB), `allowedFileExtensions=["jpg","png","webp","pdf","txt"]`, `antivirus=true`, `stripMetadata=true`.
+
+Zero backfill is required for existing `messages` rows. Soft-deleting a message
+redacts `messages.body` to `"[deleted]"`, sets `deleted_at`, marks its
+`message_attachments` rows `ready=false`, deletes file bytes from
+`your-city-message-files`, and preserves previously submitted `message_reports`
+and their minimized `evidence_excerpt` snapshots.

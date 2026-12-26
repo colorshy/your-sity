@@ -274,7 +274,7 @@ test("all eight bindings require a unique branch-only Preview override", () => {
   }
 });
 
-test("live permissions spec targets isolatedProjectId and never hardcodes shared your-city header", () => {
+test("live permissions spec targets isolatedProjectId and checks message_attachments denial", () => {
   const spec = readFileSync(
     join(process.cwd(), "live-tests", "permissions.spec.ts"),
     "utf8",
@@ -283,4 +283,5 @@ test("live permissions spec targets isolatedProjectId and never hardcodes shared
   assert.match(spec, /"X-Appwrite-Project":\s*isolatedProjectId/);
   assert.equal(spec.includes('"X-Appwrite-Project": "your-city"'), false);
   assert.equal(spec.includes("'X-Appwrite-Project': 'your-city'"), false);
+  assert.match(spec, /"message_attachments"/);
 });

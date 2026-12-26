@@ -1,8 +1,15 @@
 /** Shared server-domain tests; in-memory repository, NOT hosted Appwrite evidence. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import sharp from "sharp";
 import { Memory, setup } from "./test-support/memory";
 import { CityService } from "../src/lib/appwrite/service";
+import { AccessError } from "../src/lib/appwrite/policy";
+import {
+  maxAttachmentBytes,
+  sanitizeFileName,
+  validateAttachment,
+} from "../src/lib/appwrite/message-files";
 import {
   fields,
   uniqueFields,
@@ -1383,4 +1390,423 @@ test("MVP 6.0 moderation dashboard enforces roles, transitions, concurrency conf
     status: "under_review",
   });
   assert.equal(allUnderReview.items.length, 0);
+});
+
+test("MVP 6.1 message replies resolve in-dialog, across pages, validate targets and stay idempotent", async () => {
+  const { repo, alice, bob } = await setup();
+  const charlie = new CityService(repo, { id: "charlie", name: "Charlie" });
+  await charlie.onboard("Charlie", "shymkent", [], "ru");
+
+  // Create a foreign dialog message that must not be valid as a reply target.
+  await charlie.sendMessage("bob", "Foreign dialog message", "req-foreign-1");
+  const foreignMsg = (await bob.chat("charlie")).messages[0];
+
+  // Create first message in Alice <-> Bob dialog, then push 21 more messages so it falls off the latest page.
+  await alice.sendMessage("bob", "Original topic message", "req-orig");
+  const original = (await bob.chat("alice")).messages[0];
+  for (let i = 1; i <= 21; i++) {
+    await alice.sendMessage("bob", `Filler message ${i}`, `req-fill-${i}`);
+  }
+
+  // Latest page does not contain original.
+  const latestBefore = await bob.chat("alice");
+  assert.equal(
+    latestBefore.messages.some((m) => m.id === original.id),
+    false,
+  );
+
+  // Reply across pages to original.
+  await bob.sendMessage("alice", "Cross-page reply", "req-reply-1", {
+    replyToId: original.id,
+  });
+  // Idempotent retry with identical replyToId succeeds without duplicating.
+  await bob.sendMessage("alice", "Cross-page reply", "req-reply-1", {
+    replyToId: original.id,
+  });
+  // Mismatched replyToId with same requestId rejects.
+  await assert.rejects(
+    bob.sendMessage("alice", "Cross-page reply", "req-reply-1", {
+      replyToId: foreignMsg.id,
+    }),
+    AccessError,
+  );
+  // Omit replyToId with same requestId also rejects.
+  await assert.rejects(
+    bob.sendMessage("alice", "Cross-page reply", "req-reply-1"),
+    AccessError,
+  );
+
+  const bobLatest = await bob.chat("alice");
+  const replyMsg = bobLatest.messages.find((m) => m.body === "Cross-page reply")!;
+  assert.deepEqual(replyMsg.replyTo, {
+    status: "ok",
+    id: original.id,
+    senderName: "Alice",
+    body: "Original topic message",
+    hasAttachments: false,
+  });
+
+  // In-dialog reply to the replyMsg itself also resolves.
+  await alice.sendMessage("bob", "In-dialog follow-up", "req-reply-2", {
+    replyToId: replyMsg.id,
+  });
+  const aliceLatest = await alice.chat("bob");
+  const followUp = aliceLatest.messages.find(
+    (m) => m.body === "In-dialog follow-up",
+  )!;
+  assert.deepEqual(followUp.replyTo, {
+    status: "ok",
+    id: replyMsg.id,
+    senderName: "Bob",
+    body: "Cross-page reply",
+    hasAttachments: false,
+  });
+
+  // Foreign-dialog, nonexistent, and already-deleted reply targets reject.
+  await assert.rejects(
+    alice.sendMessage("bob", "Bad foreign reply", "req-bad-1", {
+      replyToId: foreignMsg.id,
+    }),
+    AccessError,
+  );
+  await assert.rejects(
+    alice.sendMessage("bob", "Bad missing reply", "req-bad-2", {
+      replyToId: "nonexistent-msg-id",
+    }),
+    AccessError,
+  );
+  await alice.deleteMessage("bob", original.id);
+  await assert.rejects(
+    bob.sendMessage("alice", "Reply to deleted", "req-bad-3", {
+      replyToId: original.id,
+    }),
+    AccessError,
+  );
+  assert.equal(
+    (await bob.chat("alice")).messages.filter((m) => m.body === "Cross-page reply")
+      .length,
+    1,
+  );
+});
+
+test("MVP 6.1 message editing preserves ordering, treats unchanged body as no-op and guards ownership", async () => {
+  const { alice, bob } = await setup();
+  await alice.sendMessage("bob", "First body", "req-edit-1");
+  await bob.sendMessage("alice", "Second body", "req-edit-2");
+  const before = (await alice.chat("bob")).messages;
+  const first = before[0];
+  const second = before[1];
+
+  // Unchanged body is a no-op (edited stays false, edited_at stays null).
+  await alice.editMessage("bob", first.id, "First body");
+  const afterNoop = (await alice.chat("bob")).messages[0];
+  assert.equal(afterNoop.edited, false);
+  assert.equal(afterNoop.edited_at, null);
+
+  // Author edits own message -> sets edited/edited_at, keeps sequence & created_at.
+  await alice.editMessage("bob", first.id, "Updated first body");
+  const after = (await alice.chat("bob")).messages;
+  assert.deepEqual(
+    after.map((m) => [m.id, m.sequence, m.created_at]),
+    [
+      [first.id, first.sequence, first.created_at],
+      [second.id, second.sequence, second.created_at],
+    ],
+  );
+  assert.equal(after[0].body, "Updated first body");
+  assert.equal(after[0].edited, true);
+  assert.ok(after[0].edited_at);
+
+  // Empty body without attachments rejects.
+  await assert.rejects(alice.editMessage("bob", first.id, "   "), AccessError);
+
+  // Non-author cannot edit.
+  await assert.rejects(
+    bob.editMessage("alice", first.id, "Forged edit"),
+    AccessError,
+  );
+
+  // Deleted message cannot be edited.
+  await alice.deleteMessage("bob", first.id);
+  await assert.rejects(
+    alice.editMessage("bob", first.id, "Edit after delete"),
+    AccessError,
+  );
+
+  // Blocked peer cannot edit their own message in the blocked dialog.
+  await alice.connection("bob", "block", true);
+  await assert.rejects(
+    bob.editMessage("alice", second.id, "Edit while blocked"),
+    AccessError,
+  );
+});
+
+test("MVP 6.1 message deletion hides content, switches replies to deleted and preserves existing reports", async () => {
+  const { repo, alice, bob } = await setup();
+  const mod = new CityService(repo, { id: "mod", name: "Mod" }, ["mod"]);
+  await mod.onboard("Mod", "shymkent", [], "ru");
+
+  await alice.sendMessage("bob", "Evidence text to keep", "req-del-src");
+  const src = (await bob.chat("alice")).messages[0];
+  await bob.sendMessage("alice", "Reply quoting evidence", "req-del-reply", {
+    replyToId: src.id,
+  });
+
+  // Report before deletion.
+  const report = await bob.reportMessage(
+    "alice",
+    src.id,
+    "spam",
+    "Reported before delete",
+  );
+  assert.equal(report.duplicate, false);
+
+  // Non-author cannot delete.
+  await assert.rejects(bob.deleteMessage("alice", src.id), AccessError);
+
+  // Soft-delete by author.
+  const deletedResult = await alice.deleteMessage("bob", src.id);
+  assert.deepEqual(deletedResult, { deletedFileIds: [] });
+  // Repeated delete is idempotent.
+  assert.deepEqual(await alice.deleteMessage("bob", src.id), {
+    deletedFileIds: [],
+  });
+
+  // chat() projects tombstone + clears body/attachments + switches reply preview.
+  const view = await bob.chat("alice");
+  const tombstone = view.messages.find((m) => m.id === src.id)!;
+  assert.equal(tombstone.deleted, true);
+  assert.equal(tombstone.body, "");
+  assert.deepEqual(tombstone.attachments, []);
+  const replyView = view.messages.find((m) => m.body === "Reply quoting evidence")!;
+  assert.deepEqual(replyView.replyTo, { status: "deleted" });
+
+  // Existing report keeps its evidence_excerpt intact in moderationQueue().
+  const queue = await mod.moderationQueue({ type: "message", status: "open" });
+  const queued = queue.items.find((item) => item.id === report.id);
+  assert.ok(queued);
+  assert.equal(queued.evidence_excerpt, "Evidence text to keep");
+
+  // New report against an already-deleted message throws AccessError.
+  await assert.rejects(
+    bob.reportMessage("alice", src.id, "harassment", "Late report"),
+    AccessError,
+  );
+});
+
+test("MVP 6.1 attachment validation, sanitization, upload lifecycle and authorization", async () => {
+  const png = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: "green" },
+  })
+    .png()
+    .toBuffer();
+  const jpeg = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: "red" },
+  })
+    .jpeg()
+    .toBuffer();
+  const webp = await sharp({
+    create: { width: 8, height: 8, channels: 3, background: "blue" },
+  })
+    .webp()
+    .toBuffer();
+  const validPdf = Buffer.from(
+    "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF",
+    "utf8",
+  );
+  const validTxt = Buffer.from("Шымкент заметка", "utf8");
+
+  // Valid formats pass.
+  assert.equal(await validateAttachment(png, "image/png"), "image/png");
+  assert.equal(await validateAttachment(jpeg, "image/jpeg"), "image/jpeg");
+  assert.equal(await validateAttachment(webp, "image/webp"), "image/webp");
+  assert.equal(
+    await validateAttachment(validPdf, "application/pdf"),
+    "application/pdf",
+  );
+  assert.equal(await validateAttachment(validTxt, "text/plain"), "text/plain");
+
+  // Forged MIME, malformed PDF, binary NUL text, oversized buffer, unsupported MIME all reject.
+  await assert.rejects(
+    validateAttachment(png, "application/pdf"),
+    AccessError,
+  );
+  await assert.rejects(
+    validateAttachment(
+      Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\nno-eof-marker", "utf8"),
+      "application/pdf",
+    ),
+    AccessError,
+  );
+  await assert.rejects(
+    validateAttachment(Buffer.from([0x41, 0x00, 0x42]), "text/plain"),
+    AccessError,
+  );
+  await assert.rejects(
+    validateAttachment(
+      Buffer.alloc(maxAttachmentBytes + 1, 0x41),
+      "text/plain",
+    ),
+    AccessError,
+  );
+  await assert.rejects(
+    validateAttachment(Buffer.from("<svg/>"), "image/svg+xml"),
+    AccessError,
+  );
+
+  // Filename sanitization strips traversal paths & control chars, rejects empty/dot names.
+  assert.equal(sanitizeFileName("../../etc/passwd.txt"), "passwd.txt");
+  assert.equal(sanitizeFileName("C:\\temp\\отчёт\u00001.pdf"), "отчёт_1.pdf");
+  assert.throws(() => sanitizeFileName(""), AccessError);
+  assert.throws(() => sanitizeFileName("   "), AccessError);
+  assert.throws(() => sanitizeFileName(".."), AccessError);
+  assert.throws(() => sanitizeFileName("/a/b/."), AccessError);
+  assert.equal(sanitizeFileName("a".repeat(150) + ".pdf").length, 120);
+  assert.equal(sanitizeFileName("a".repeat(150) + ".pdf").endsWith(".pdf"), true);
+
+  // End-to-end attachment reservation -> ready -> attachment-only and text+attachment messages.
+  const { repo, alice, bob } = await setup();
+  const third = new CityService(repo, { id: "third", name: "Third" });
+  await third.onboard("Third", "shymkent", [], "ru");
+
+  const draft1 = "draft-att-only";
+  await alice.reserveMessageAttachment("bob", "file-png-1", {
+    draft_id: draft1,
+    file_name: "../../photo.png",
+    mime: "image/png",
+    bytes: png.length,
+    position: 0,
+  });
+  // Unpublished draft cannot be fetched by anyone.
+  await assert.rejects(alice.attachmentForFile("file-png-1"), AccessError);
+  await assert.rejects(bob.attachmentForFile("file-png-1"), AccessError);
+  await assert.rejects(
+    alice.sendMessage("bob", "", "req-att-unready", { draftId: draft1 }),
+    AccessError,
+  );
+  await repo.update("message_attachments", "file-png-1", { ready: true });
+  // Still unlinked to a sent message -> denied.
+  await assert.rejects(bob.attachmentForFile("file-png-1"), AccessError);
+
+  // Attachment-only message with empty text body succeeds.
+  await alice.sendMessage("bob", "", "req-att-only", { draftId: draft1 });
+  const attOnlyMsg = (await bob.chat("alice")).messages[0];
+  assert.equal(attOnlyMsg.body, "");
+  assert.equal(attOnlyMsg.attachments.length, 1);
+  assert.equal(attOnlyMsg.attachments[0].fileName, "photo.png");
+  assert.equal(attOnlyMsg.attachments[0].isImage, true);
+  assert.equal(attOnlyMsg.attachments[0].url, "/api/messages/files/file-png-1");
+
+  // Both participants can access; third party cannot.
+  assert.equal((await alice.attachmentForFile("file-png-1")).file_name, "photo.png");
+  assert.equal((await bob.attachmentForFile("file-png-1")).file_name, "photo.png");
+  await assert.rejects(third.attachmentForFile("file-png-1"), AccessError);
+
+  // Text + PDF attachment message.
+  const draft2 = "draft-with-text";
+  await alice.reserveMessageAttachment("bob", "file-pdf-2", {
+    draft_id: draft2,
+    file_name: "schedule.pdf",
+    mime: "application/pdf",
+    bytes: validPdf.length,
+    position: 0,
+  });
+  await repo.update("message_attachments", "file-pdf-2", { ready: true });
+  await alice.sendMessage("bob", "See attached schedule", "req-att-text", {
+    draftId: draft2,
+  });
+  const pdfMsg = (await bob.chat("alice")).messages[1];
+  assert.equal(pdfMsg.body, "See attached schedule");
+  assert.equal(pdfMsg.attachments[0].isImage, false);
+  assert.equal(pdfMsg.attachments[0].mime, "application/pdf");
+
+  // Deleting message marks attachment not-ready and returns deletedFileIds, denying access.
+  const deleted = await alice.deleteMessage("bob", attOnlyMsg.id);
+  assert.deepEqual(deleted, { deletedFileIds: ["file-png-1"] });
+  await assert.rejects(alice.attachmentForFile("file-png-1"), AccessError);
+  await assert.rejects(bob.attachmentForFile("file-png-1"), AccessError);
+
+  // Blocking peer denies remaining attachment access immediately.
+  await bob.connection("alice", "block", true);
+  await assert.rejects(alice.attachmentForFile("file-pdf-2"), AccessError);
+  await assert.rejects(bob.attachmentForFile("file-pdf-2"), AccessError);
+});
+
+test("MVP 6.1 searchChat supports NFC RU/KK case-insensitive search, attachment names, excludes deleted and paginates", async () => {
+  const { repo, alice, bob } = await setup();
+  const third = new CityService(repo, { id: "third", name: "Third" });
+  await third.onboard("Third", "shymkent", [], "ru");
+
+  // 22 matching messages (RU + KK mixed case) + 1 deleted match + 1 attachment-filename match.
+  for (let i = 1; i <= 22; i++) {
+    const label =
+      i % 2 === 0 ? `ШЫМКЕНТ КЕЗДЕСУ ${i}` : `Шымкент встреча ${i}`;
+    await alice.sendMessage("bob", label, `req-search-${i}`);
+  }
+  await alice.sendMessage("bob", "Шымкент удалённое", "req-search-del");
+  const deletedMsg = (await alice.chat("bob")).messages.find(
+    (m) => m.body === "Шымкент удалённое",
+  )!;
+  await alice.deleteMessage("bob", deletedMsg.id);
+
+  // Message whose body does NOT contain the query, but its attachment filename does.
+  await alice.reserveMessageAttachment("bob", "file-search-txt", {
+    draft_id: "draft-search-txt",
+    file_name: "Қазақстан_Есеп.txt",
+    mime: "text/plain",
+    bytes: Buffer.byteLength("Заметка", "utf8"),
+    position: 0,
+  });
+  await repo.update("message_attachments", "file-search-txt", { ready: true });
+  await alice.sendMessage("bob", "Файл без ключа", "req-search-file", {
+    draftId: "draft-search-txt",
+  });
+
+  // RU/KK case-insensitive NFC search with pagination (>20 results).
+  const page1 = await bob.searchChat("alice", "  шымкент  ", 1);
+  const page2 = await bob.searchChat("alice", "ШЫМКЕНТ", 2);
+  assert.equal(page1.total, 22);
+  assert.equal(page1.results.length, 20);
+  assert.equal(page1.more, true);
+  assert.equal(page2.total, 22);
+  assert.equal(page2.results.length, 2);
+  assert.equal(page2.more, false);
+  assert.ok(
+    [...page1.results, ...page2.results].every((r) => r.id !== deletedMsg.id),
+  );
+  // Ordered newest first (descending sequence).
+  assert.ok(page1.results[0].sequence > page1.results[19].sequence);
+  assert.ok(page1.results[19].sequence > page2.results[0].sequence);
+
+  // Kazakh mixed-case filename search.
+  const fileMatch = await bob.searchChat("alice", "қазақстан_есеп".normalize("NFD"), 1);
+  assert.equal(fileMatch.total, 1);
+  assert.equal(fileMatch.results[0].body, "Файл без ключа");
+  assert.equal(fileMatch.results[0].attachmentCount, 1);
+
+  // Zero matches returns clean empty state.
+  const empty = await bob.searchChat("alice", "абракадабра_нет_такого", 1);
+  assert.equal(empty.total, 0);
+  assert.equal(empty.more, false);
+  assert.deepEqual(empty.results, []);
+
+  // Validation: empty / whitespace / >80 chars / bad page reject.
+  await assert.rejects(bob.searchChat("alice", ""), AccessError);
+  await assert.rejects(bob.searchChat("alice", "   "), AccessError);
+  await assert.rejects(bob.searchChat("alice", "x".repeat(81)), AccessError);
+  await assert.rejects(bob.searchChat("alice", "Шымкент", 0), AccessError);
+
+  // Foreign peer / outsider cannot search another dialog; blocked peer denied.
+  await repo.create("profiles", "outsider", {
+    user_id: "outsider",
+    display_name: "Outsider",
+    city_id: "other",
+    locale: "ru",
+    onboarded: true,
+  });
+  await assert.rejects(bob.searchChat("outsider", "Шымкент"), AccessError);
+  assert.equal((await third.searchChat("alice", "Шымкент")).total, 0);
+  await bob.connection("alice", "block", true);
+  await assert.rejects(alice.searchChat("bob", "Шымкент"), AccessError);
+  await assert.rejects(bob.searchChat("alice", "Шымкент"), AccessError);
 });

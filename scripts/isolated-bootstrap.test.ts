@@ -5,9 +5,11 @@ import {
   allowedIsolatedEndpoint,
   definitions,
   isolatedDatabase,
+  isolatedMessageBucketDefinition,
   isolatedProject,
   planIsolatedBootstrap,
   seedRows,
+  verifyMessageBucket,
   type BootstrapSnapshot,
 } from "../src/lib/migrations/isolated-bootstrap";
 import {
@@ -17,6 +19,11 @@ import {
   type TableMetadata,
 } from "../src/lib/appwrite/schema";
 import { mediaBucket, maxImageBytes } from "../src/lib/appwrite/media-limits";
+import {
+  allowedAttachmentExtensions,
+  maxAttachmentBytes,
+  messageBucket,
+} from "../src/lib/appwrite/message-files";
 function tableMeta(table: (typeof tables)[number]): TableMetadata {
   const definition = definitions[table];
   return {
@@ -54,29 +61,41 @@ function complete(): BootstrapSnapshot {
       antivirus: true,
       stripMetadata: true,
     },
+    messageBucket: {
+      $id: messageBucket,
+      enabled: true,
+      fileSecurity: true,
+      $permissions: [],
+      maximumFileSize: maxAttachmentBytes,
+      allowedFileExtensions: [...allowedAttachmentExtensions],
+      antivirus: true,
+      stripMetadata: true,
+    },
     rows: Object.fromEntries(
       seedRows.map((seed) => [seed.table + ":" + seed.id, { ...seed.data }]),
     ),
   };
 }
-test("empty isolated project plans database, 19 tables, bucket and deterministic seeds", () => {
+test("empty isolated project plans database, 20 tables, buckets and deterministic seeds", () => {
   const operations = planIsolatedBootstrap({ tables: [], rows: {} });
   assert.equal(
     operations.filter((x) => x.startsWith("create-table:")).length,
-    19,
+    20,
   );
   assert.equal(operations.filter((x) => x.startsWith("create-row:")).length, 8);
   assert.ok(operations.includes("create-database:" + isolatedDatabase));
   assert.ok(operations.includes("create-bucket:" + mediaBucket));
+  assert.ok(operations.includes("create-bucket:" + messageBucket));
   assert.deepEqual(planIsolatedBootstrap(complete()), []);
-  assert.equal(Object.keys(fields).length, 19);
-  assert.equal(tablesForProject(true).length, 19);
+  assert.equal(Object.keys(fields).length, 20);
+  assert.equal(tablesForProject(true).length, 20);
   const sharedTables = tablesForProject(false);
   assert.equal(sharedTables.length, 13);
   for (const isolatedOnly of [
     "friendships",
     "dialogs",
     "messages",
+    "message_attachments",
     "user_preferences",
     "message_reports",
     "moderation_decisions",
@@ -85,7 +104,79 @@ test("empty isolated project plans database, 19 tables, bucket and deterministic
   }
   assert.equal(isolatedProject, "6ab4b121002386b3d769");
 });
-test("MVP 6.0 dry-run delta from a 16-table MVP 5.9 lab plans exactly 3 tables", () => {
+test("MVP 6.1 dry-run delta from a 19-table MVP 6.0 snapshot plans columns, attachment table and message bucket", () => {
+  const snapshot = complete();
+  const attachmentTable = snapshot.tables.find(
+    (table) => table.$id === "message_attachments",
+  )!;
+  const savedBucket = snapshot.messageBucket!;
+  const messagesTable = snapshot.tables.find(
+    (table) => table.$id === "messages",
+  )!;
+  const savedColumns = messagesTable.columns;
+  messagesTable.columns = savedColumns.filter((c) =>
+    ["dialog_id", "sender_id", "sequence", "body"].includes(c.key),
+  );
+  assert.deepEqual(
+    messagesTable.columns.map((c) => c.key),
+    ["dialog_id", "sender_id", "sequence", "body"],
+  );
+  snapshot.tables = snapshot.tables.filter((table) => table !== attachmentTable);
+  delete snapshot.messageBucket;
+  assert.equal(snapshot.tables.length, 19);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), [
+    "create-column:messages.reply_to_id",
+    "create-column:messages.edited_at",
+    "create-column:messages.deleted_at",
+    "create-table:message_attachments",
+    "create-bucket:your-city-message-files",
+  ]);
+  messagesTable.columns = savedColumns;
+  snapshot.tables.push(attachmentTable);
+  snapshot.messageBucket = savedBucket;
+  assert.deepEqual(planIsolatedBootstrap(snapshot), []);
+
+  attachmentTable.$permissions = ['read("users")'];
+  assert.throws(() => planIsolatedBootstrap(snapshot), /Unsafe table policy/);
+  attachmentTable.$permissions = [];
+  attachmentTable.indexes!.pop();
+  assert.throws(
+    () => planIsolatedBootstrap(snapshot),
+    /Required index missing/,
+  );
+});
+test("verifyMessageBucket rejects unsafe permissions, wrong extensions or disabled protections", () => {
+  const valid = {
+    $id: isolatedMessageBucketDefinition.bucketId,
+    enabled: isolatedMessageBucketDefinition.enabled,
+    fileSecurity: isolatedMessageBucketDefinition.fileSecurity,
+    $permissions: [...isolatedMessageBucketDefinition.permissions],
+    maximumFileSize: isolatedMessageBucketDefinition.maximumFileSize,
+    allowedFileExtensions: [
+      ...isolatedMessageBucketDefinition.allowedFileExtensions,
+    ],
+    antivirus: isolatedMessageBucketDefinition.antivirus,
+    stripMetadata: isolatedMessageBucketDefinition.stripMetadata,
+  };
+  assert.doesNotThrow(() => verifyMessageBucket(valid));
+  for (const invalid of [
+    { $id: "wrong-bucket" },
+    { enabled: false },
+    { fileSecurity: false },
+    { $permissions: ['read("any")'] },
+    { maximumFileSize: maxAttachmentBytes + 1 },
+    { allowedFileExtensions: ["jpg", "png", "webp"] },
+    { allowedFileExtensions: ["jpg", "png", "webp", "pdf", "txt", "svg"] },
+    { antivirus: false },
+    { stripMetadata: false },
+  ]) {
+    assert.throws(
+      () => verifyMessageBucket({ ...valid, ...invalid }),
+      /Unsafe message attachment bucket configuration/,
+    );
+  }
+});
+test("MVP 6.0 dry-run delta from a 17-table lab plans exactly 3 tables", () => {
   const snapshot = complete();
   const mvp6Tables = [
     "user_preferences",
@@ -99,7 +190,7 @@ test("MVP 6.0 dry-run delta from a 16-table MVP 5.9 lab plans exactly 3 tables",
   snapshot.tables = snapshot.tables.filter(
     (table) => !mvp6Tables.includes(table.$id),
   );
-  assert.equal(snapshot.tables.length, 16);
+  assert.equal(snapshot.tables.length, 17);
   assert.deepEqual(planIsolatedBootstrap(snapshot), [
     "create-table:user_preferences",
     "create-table:message_reports",
