@@ -279,8 +279,55 @@ From a complete 20-table MVP 6.1 snapshot (with `your-city-message-files`),
 Existing `notifications.kind` (`string(16)`) already accommodates `event_updated`
 (13 chars) and `event_cancelled` (15 chars) with no schema change.
 
-**Pre-migration CLI note:** update `scripts/isolated-bootstrap.ts` CLI runner to
-also read, create and verify `messageBucket` (`your-city-message-files`) before
-running `--isolated --apply` against `6ab4b121002386b3d769`. Also update
-`src/lib/migrations/media-cleanup.ts` to exempt active `city_events.cover_file_id`
-rows before scheduling automated orphan cleanup.
+**Pre-migration CLI note (resolved in MVP 6.2.1):** `scripts/isolated-bootstrap.ts`
+now reads, creates and verifies `messageBucket` (`your-city-message-files`) and
+executes additive `create-column:<table>.<key>` operations.
+`src/lib/migrations/media-cleanup.ts` and `scripts/mvp5-cleanup.ts` now exempt
+valid `city_events.cover_file_id` images (`status` in `scheduled`/`cancelled`).
+
+## MVP 6.2.1 — Hosted 16-table → 22-table Dry-Run Migration Plan (NOT APPLIED)
+
+Target only the isolated Frankfurt project `6ab4b121002386b3d769` and database
+`your_city_db`. **No cloud migration, bucket creation or data deletion has been
+run.** The shared `your-city` project remains pinned at 13 tables
+(`tablesForProject(false)`) and requires zero changes or backfill.
+
+### CLI & cleanup hardening completed
+- `scripts/isolated-bootstrap.ts` reads `your-city-message-files` in
+  `readSnapshot()`, executes additive `create-column:<table>.<key>` via
+  `TablesDB.createStringColumn` / `createIntegerColumn` / `createBooleanColumn`,
+  creates `your-city-message-files` when missing, and verifies it via
+  `verifyMessageBucket(...)` on readback.
+- `src/lib/migrations/media-cleanup.ts` adds `isProtectedEventCover(status)`
+  (`scheduled`/`cancelled` preserved; `hidden`/`null` unprotected),
+  `eventCoverCleanupCandidate(status, createdAt, now)`, and a backward-compatible
+  4th parameter `protectedByEvent = false` on `cleanupCandidate(...)`.
+- `scripts/mvp5-cleanup.ts` paginates `city_events` (tolerating `404` on
+  pre-MVP-6.2 labs where the table is absent), collects protected
+  `cover_file_id` values, rechecks protection inside each cleanup transaction,
+  and logs `protectedEventCovers` count without PII or file IDs.
+
+### Verified dry-run delta (16-table hosted MVP 5.9 → 22-table MVP 6.2)
+Offline execution against a synthetic 16-table MVP 5.9 snapshot (11 base tables
++ `post_reposts`, `post_media`, `friendships`, `dialogs`, 4-column `messages`,
+`your-city-post-media` bucket, 8 seed rows, no `your-city-message-files`) via
+`scripts/isolated-bootstrap.ts --snapshot <file>` returned `status: "dry-run"`,
+`networkRequests: 0`, and **exactly 10 additive operations** (zero destructive
+operations, zero seed rewrites, zero backfill):
+
+1. `create-column:messages.reply_to_id` (`string(36)`, optional)
+2. `create-column:messages.edited_at` (`string(32)`, optional)
+3. `create-column:messages.deleted_at` (`string(32)`, optional)
+4. `create-table:message_attachments`
+5. `create-table:user_preferences`
+6. `create-table:message_reports`
+7. `create-table:moderation_decisions`
+8. `create-table:city_events`
+9. `create-table:event_attendees`
+10. `create-bucket:your-city-message-files`
+
+### Operator commands (only after separate approval)
+- Offline dry-run: `npm run mvp5:bootstrap -- --snapshot <lab.json>`
+- Read-only live dry-run: `npm run mvp5:bootstrap` (with `APPWRITE_MIGRATION_PROJECT_ID=6ab4b121002386b3d769` and migration credentials)
+- Approved apply: `npm run mvp5:bootstrap -- --isolated --apply` (wait for async columns/indexes to reach `available`, then re-run read-only dry-run and require `operations: []`)
+- Verify `/api/ready` and run `live-tests/permissions.spec.ts` against the isolated Preview.

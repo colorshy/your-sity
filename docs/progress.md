@@ -776,3 +776,19 @@ Fresh local verification on Node `v24.22.1` / npm `11.19.1` (system Chrome via `
 - Full Playwright (`npm test -- --reporter=list`): **99 / 99 passed (20.3m, exit 0)** across `tablet`, `desktop`, and `mobile`.
 
 Pre-migration follow-up items: update `scripts/isolated-bootstrap.ts` CLI runner for `your-city-message-files`, exempt active event covers from `media-cleanup.ts`, add event moderation/reporting in MVP 6.3, and complete approved hosted gates.
+
+## MVP 6.2.1 — Release Preparation
+
+Based on verified MVP 6.2 commit `7111687b50e6779fcfebce37505b3fbc7b040ab6`. All MVP 5.7–6.2 functionality (social feed, Messenger 2.0, privacy/moderation, resident discovery, City Events, RU/KK localization, and 5-item mobile bottom navigation) is preserved. No push, deployment, cloud migration, cloud data deletion or Production change was performed.
+
+- **Bootstrap CLI runner (`scripts/isolated-bootstrap.ts`):** Added `messageBucket` (`your-city-message-files`) discovery in `readSnapshot()`, bucket creation (`isolatedMessageBucketDefinition`), and readback verification (`verifyMessageBucket`). Added additive `create-column:<table>.<key>` execution (`createStringColumn`, `createIntegerColumn`, `createBooleanColumn`) so upgrading the existing 16-table hosted MVP 5.9 lab (where `messages` has 4 columns) works end-to-end when later approved.
+- **Event-cover-safe media cleanup (`src/lib/migrations/media-cleanup.ts`, `scripts/mvp5-cleanup.ts`):** Added `isProtectedEventCover` (protects `scheduled` and `cancelled` covers), `eventCoverCleanupCandidate`, and optional 4th `protectedByEvent = false` parameter on `cleanupCandidate`. `mvp5-cleanup.ts` paginates `city_events` (tolerating `404` on pre-MVP-6.2 labs), checks protection both during scan and inside each cleanup transaction, and logs `protectedEventCovers` count without PII or file IDs.
+- **Regression tests & 16→22 dry-run verification:** Added `scripts/media-cleanup.test.ts` coverage for protected event covers and `scripts/isolated-bootstrap.test.ts` tests verifying (a) the exact 10 additive operations emitted from a 16-table MVP 5.9 snapshot via both `planIsolatedBootstrap` and CLI `--snapshot` (`status: "dry-run"`, `networkRequests: 0`), and (b) CLI runner support for `isolatedMessageBucketDefinition`, `verifyMessageBucket`, and `create-column:`.
+
+Fresh local verification on Node `v24.22.1` / npm `11.19.1`:
+
+- `npm run lint`: passed (0 errors, 0 warnings); `npm run typecheck`: passed (0 errors); `npm run build`: passed (Next.js 16.4.6 Turbopack, 28/28 routes).
+- Node suites (**196/196 passed**): `test:security` 33/33, `test:social` 63/63, `test:multiuser` 46/46, `test:migration` 11/11, `test:operations` 15/15, `test:deployment` 13/13, `test:bootstrap` 15/15.
+- Playwright note: no `src/app` or `src/components` runtime UI files changed in MVP 6.2.1; historical MVP 6.2 Playwright baseline remains **99/99 passed** on `7111687b50e6779fcfebce37505b3fbc7b040ab6`.
+
+Remaining release gates: explicit approval for fast-forward push (`08ec4b8..HEAD`) to `colorshy/your-sity` `feat/mvp-5-social-feed`, retention/expiry approval for `message_reports`, approved 10-operation isolated Appwrite migration in `6ab4b121002386b3d769`, Vercel/Appwrite readback, `/api/ready`, and hosted multi-account acceptance (`live-tests/permissions.spec.ts`). Event moderation/reporting remains scoped for MVP 6.3.

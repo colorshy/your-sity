@@ -6,11 +6,13 @@ import {
   definitions,
   isolatedBucketDefinition,
   isolatedDatabase,
+  isolatedMessageBucketDefinition,
   isolatedProject,
   planIsolatedBootstrap,
   seedRows,
   type BootstrapSnapshot,
   verifyIsolatedTable,
+  verifyMessageBucket,
 } from "../src/lib/migrations/isolated-bootstrap";
 import { tables, type TableMetadata } from "../src/lib/appwrite/schema";
 import {
@@ -107,12 +109,18 @@ async function main() {
     const bucket = await optional(() =>
       storage.getBucket({ bucketId: isolatedBucketDefinition.bucketId }),
     );
+    const messageBucketMeta = await optional(() =>
+      storage.getBucket({
+        bucketId: isolatedMessageBucketDefinition.bucketId,
+      }),
+    );
     return {
       database: foundDatabase
         ? { $id: foundDatabase.$id, enabled: foundDatabase.enabled }
         : undefined,
       tables: foundTables,
       bucket: bucket as BucketMetadata | undefined,
+      messageBucket: messageBucketMeta as BucketMetadata | undefined,
       rows,
     };
   }
@@ -147,8 +155,46 @@ async function main() {
         indexes: definition.indexes,
       });
     }
+  for (const table of tables) {
+    const definition = definitions[table];
+    for (const col of definition.columns) {
+      if (!operations.includes("create-column:" + table + "." + col.key))
+        continue;
+      if (col.type === "string") {
+        await db.createStringColumn({
+          databaseId: database,
+          tableId: table,
+          key: col.key,
+          size: col.size!,
+          required: col.required,
+        });
+      } else if (col.type === "integer") {
+        await db.createIntegerColumn({
+          databaseId: database,
+          tableId: table,
+          key: col.key,
+          required: col.required,
+        });
+      } else if (col.type === "boolean") {
+        await db.createBooleanColumn({
+          databaseId: database,
+          tableId: table,
+          key: col.key,
+          required: col.required,
+        });
+      } else {
+        throw new Error("Unsupported additive column type: " + col.type);
+      }
+    }
+  }
   if (operations.includes("create-bucket:" + isolatedBucketDefinition.bucketId))
     await storage.createBucket(isolatedBucketDefinition);
+  if (
+    operations.includes(
+      "create-bucket:" + isolatedMessageBucketDefinition.bucketId,
+    )
+  )
+    await storage.createBucket(isolatedMessageBucketDefinition);
   // Appwrite may finish columns and indexes asynchronously. An incomplete readback
   // fails safely and a later invocation resumes from the last verified resource.
   for (const table of tables) {
@@ -158,6 +204,11 @@ async function main() {
   verifyMvp5Bucket(
     (await storage.getBucket({
       bucketId: isolatedBucketDefinition.bucketId,
+    })) as unknown as BucketMetadata,
+  );
+  verifyMessageBucket(
+    (await storage.getBucket({
+      bucketId: isolatedMessageBucketDefinition.bucketId,
     })) as unknown as BucketMetadata,
   );
   for (const seed of seedRows)

@@ -1,7 +1,10 @@
 /** Retryable orphan media cleanup. Dry-run by default. */
 import { Client, TablesDB, Storage, Query } from "node-appwrite";
 import { mediaBucket } from "../src/lib/appwrite/media-limits";
-import { cleanupCandidate } from "../src/lib/migrations/media-cleanup";
+import {
+  cleanupCandidate,
+  isProtectedEventCover,
+} from "../src/lib/migrations/media-cleanup";
 import {
   allowedIsolatedEndpoint,
   isolatedDatabase,
@@ -33,6 +36,37 @@ async function main() {
   const db = new TablesDB(client),
     storage = new Storage(client);
   const now = Date.now();
+  const protectedEventCovers = new Set<string>();
+  let eventOffset = 0;
+  while (true) {
+    let eventBatch: { rows: unknown[] };
+    try {
+      eventBatch = await db.listRows({
+        databaseId,
+        tableId: "city_events",
+        queries: [Query.limit(100), Query.offset(eventOffset)],
+      });
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error &&
+        "code" in error &&
+        error.code === 404
+      )
+        break;
+      throw error;
+    }
+    for (const item of eventBatch.rows) {
+      const ev = item as unknown as {
+        status?: string | null;
+        cover_file_id?: string | null;
+      };
+      if (ev.cover_file_id && isProtectedEventCover(ev.status ?? null))
+        protectedEventCovers.add(ev.cover_file_id);
+    }
+    if (eventBatch.rows.length < 100) break;
+    eventOffset += eventBatch.rows.length;
+  }
   const candidates: string[] = [];
   let offset = 0;
   while (true) {
@@ -65,7 +99,12 @@ async function main() {
           throw error;
       }
       if (
-        cleanupCandidate(post ? (post.status ?? "") : null, row.$createdAt, now)
+        cleanupCandidate(
+          post ? (post.status ?? "") : null,
+          row.$createdAt,
+          now,
+          protectedEventCovers.has(row.file_id),
+        )
       )
         candidates.push(row.$id);
     }
@@ -76,6 +115,7 @@ async function main() {
     JSON.stringify({
       status: apply ? "applying-isolated" : "dry-run",
       candidateCount: candidates.length,
+      protectedEventCovers: protectedEventCovers.size,
     }),
   );
   if (!apply) return;
@@ -116,6 +156,7 @@ async function main() {
           post ? (post.status ?? "") : null,
           row.$createdAt,
           Date.now(),
+          protectedEventCovers.has(row.file_id),
         )
       ) {
         await db.updateTransaction({ transactionId: tx.$id, rollback: true });

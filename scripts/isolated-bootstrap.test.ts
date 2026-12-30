@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   allowedIsolatedEndpoint,
   definitions,
@@ -374,4 +377,86 @@ test("MVP 5.6 plans only the two private messaging tables on a prepared lab", ()
   assert.deepEqual(planIsolatedBootstrap(snapshot), []);
   additional[1].$permissions = ['read("users")'];
   assert.throws(() => planIsolatedBootstrap(snapshot), /Unsafe table policy/);
+});
+
+test("MVP 6.2.1 dry-run from 16-table hosted MVP 5.9 snapshot emits exact 10 additive operations via planner and CLI", () => {
+  const snapshot = complete();
+  const addedSinceMvp59 = [
+    "message_attachments",
+    "user_preferences",
+    "message_reports",
+    "moderation_decisions",
+    "city_events",
+    "event_attendees",
+  ];
+  snapshot.tables = snapshot.tables.filter(
+    (table) => !addedSinceMvp59.includes(table.$id),
+  );
+  const messagesTable = snapshot.tables.find(
+    (table) => table.$id === "messages",
+  )!;
+  messagesTable.columns = messagesTable.columns.filter((c) =>
+    ["dialog_id", "sender_id", "sequence", "body"].includes(c.key),
+  );
+  delete snapshot.messageBucket;
+  assert.equal(snapshot.tables.length, 16);
+  assert.deepEqual(
+    messagesTable.columns.map((c) => c.key),
+    ["dialog_id", "sender_id", "sequence", "body"],
+  );
+
+  const expected = [
+    "create-column:messages.reply_to_id",
+    "create-column:messages.edited_at",
+    "create-column:messages.deleted_at",
+    "create-table:message_attachments",
+    "create-table:user_preferences",
+    "create-table:message_reports",
+    "create-table:moderation_decisions",
+    "create-table:city_events",
+    "create-table:event_attendees",
+    "create-bucket:your-city-message-files",
+  ];
+  assert.deepEqual(planIsolatedBootstrap(snapshot), expected);
+
+  const dir = mkdtempSync(join(tmpdir(), "yc-mvp621-dryrun-"));
+  const file = join(dir, "mvp59-16table.json");
+  try {
+    writeFileSync(file, JSON.stringify(snapshot), "utf8");
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "scripts/isolated-bootstrap.ts", "--snapshot", file],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          APPWRITE_MIGRATION_PROJECT_ID: isolatedProject,
+        },
+      },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const parsed = JSON.parse(run.stdout) as {
+      status: string;
+      project: string;
+      operations: string[];
+      networkRequests: number;
+    };
+    assert.equal(parsed.status, "dry-run");
+    assert.equal(parsed.project, isolatedProject);
+    assert.equal(parsed.networkRequests, 0);
+    assert.deepEqual(parsed.operations, expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("isolated bootstrap CLI runner supports messageBucket and additive create-column operations", () => {
+  const source = readFileSync("scripts/isolated-bootstrap.ts", "utf8");
+  assert.match(source, /isolatedMessageBucketDefinition/);
+  assert.match(source, /verifyMessageBucket/);
+  assert.match(source, /create-column:/);
+  assert.match(source, /createStringColumn/);
+  assert.match(source, /createIntegerColumn/);
+  assert.match(source, /createBooleanColumn/);
 });
