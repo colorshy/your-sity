@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { Memory, setup } from "./test-support/memory";
-import { CityService } from "../src/lib/appwrite/service";
+import { CityService, eventCoverFileId } from "../src/lib/appwrite/service";
+import { EVENT_CATEGORIES } from "../src/lib/events";
 import { AccessError } from "../src/lib/appwrite/policy";
 import {
   maxAttachmentBytes,
@@ -1809,4 +1810,329 @@ test("MVP 6.1 searchChat supports NFC RU/KK case-insensitive search, attachment 
   await bob.connection("alice", "block", true);
   await assert.rejects(alice.searchChat("bob", "Шымкент"), AccessError);
   await assert.rejects(bob.searchChat("alice", "Шымкент"), AccessError);
+});
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const futureIso = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+
+function eventPayload(overrides: Partial<Parameters<CityService["createEvent"]>[0]> = {}) {
+  return {
+    title: "Вечерний концерт у фонтана",
+    description: "Живая музыка и акустический сет для жителей города.",
+    category: "music",
+    starts_at: futureIso(2 * HOUR_MS),
+    ends_at: futureIso(4 * HOUR_MS),
+    location: "пл. Аль-Фараби, 1",
+    venue: "Центральный парк",
+    capacity: null,
+    ...overrides,
+  };
+}
+
+test("MVP 6.2 event creation, editing, cancellation, categories and input validation", async () => {
+  const { repo, alice } = await setup();
+
+  // All 8 categories are accepted on create.
+  const createdIds: string[] = [];
+  for (const category of EVENT_CATEGORIES) {
+    const created = await alice.createEvent(
+      eventPayload({ title: `Event ${category}`, category }),
+    );
+    assert.equal(created.category, category);
+    assert.equal(created.status, "scheduled");
+    assert.equal(created.city_id, "shymkent");
+    assert.equal(created.organizer_id, "alice");
+    createdIds.push(created.id);
+  }
+  assert.equal(createdIds.length, 8);
+
+  // Update works and persists changes.
+  const targetId = createdIds[0];
+  const updated = await alice.updateEvent(
+    targetId,
+    eventPayload({
+      title: "Обновлённый забег",
+      venue: "Дендропарк",
+      capacity: 50,
+    }),
+  );
+  assert.equal(updated.title, "Обновлённый забег");
+  assert.equal(updated.venue, "Дендропарк");
+  assert.equal(updated.capacity, 50);
+
+  // Cancel is idempotent and prevents further edits.
+  await alice.cancelEvent(targetId);
+  await alice.cancelEvent(targetId);
+  assert.equal((await repo.get("city_events", targetId))?.status, "cancelled");
+  await assert.rejects(
+    alice.updateEvent(targetId, eventPayload({ title: "Поздно менять" })),
+    AccessError,
+  );
+
+  // Validation failures.
+  for (const bad of [
+    eventPayload({ title: "ab" }),
+    eventPayload({ description: "short" }),
+    eventPayload({ category: "invalid" }),
+    eventPayload({ starts_at: futureIso(-3 * HOUR_MS), ends_at: futureIso(-1 * HOUR_MS) }),
+    eventPayload({ starts_at: futureIso(5 * HOUR_MS), ends_at: futureIso(5 * HOUR_MS) }),
+    eventPayload({ starts_at: futureIso(6 * HOUR_MS), ends_at: futureIso(4 * HOUR_MS) }),
+    eventPayload({ starts_at: futureIso(1 * HOUR_MS), ends_at: futureIso(15 * DAY_MS) }),
+    eventPayload({ capacity: 0 }),
+    eventPayload({ capacity: -5 }),
+    eventPayload({ capacity: 10001 }),
+    eventPayload({ capacity: 1.5 }),
+    eventPayload({ location: "a" }),
+    eventPayload({ venue: "a" }),
+    eventPayload({ cover_draft: "validDraft1234", cover_mime: undefined }),
+    eventPayload({ cover_draft: undefined, cover_mime: "image/png" }),
+    eventPayload({ cover_draft: "validDraft1234", cover_mime: "image/svg+xml" }),
+  ]) {
+    await assert.rejects(alice.createEvent(bad), (err: unknown) => {
+      assert.ok(err instanceof AccessError);
+      assert.equal(err.message, "Invalid input");
+      return true;
+    });
+  }
+});
+
+test("MVP 6.2 RSVP idempotency, capacity enforcement, capacity floor and concurrent last-seat race", async () => {
+  const { repo, alice, bob } = await setup();
+  const carol = new CityService(repo, { id: "carol", name: "Carol" });
+  await carol.onboard("Carol", "shymkent", [], "ru");
+
+  const ev = await alice.createEvent(eventPayload({ capacity: 1 }));
+
+  // Bob joins twice (idempotent), count stays 1/1.
+  await bob.joinEvent(ev.id);
+  await bob.joinEvent(ev.id);
+  const afterBob = await alice.event(ev.id);
+  assert.equal(afterBob.attendeeCount, 1);
+  assert.equal(afterBob.isFull, true);
+
+  // Carol cannot join when full.
+  await assert.rejects(carol.joinEvent(ev.id), (err: unknown) => {
+    assert.ok(err instanceof AccessError);
+    assert.equal(err.message, "Event capacity reached");
+    return true;
+  });
+
+  // Organizer can raise capacity to 2, then cannot lower back below current count (1 -> reject after Carol joins).
+  await alice.updateEvent(ev.id, eventPayload({ capacity: 2 }));
+  await carol.joinEvent(ev.id);
+  assert.equal((await alice.event(ev.id)).attendeeCount, 2);
+  await assert.rejects(
+    alice.updateEvent(ev.id, eventPayload({ capacity: 1 })),
+    (err: unknown) => {
+      assert.ok(err instanceof AccessError);
+      assert.equal(err.message, "Event capacity below attendee count");
+      return true;
+    },
+  );
+
+  // Leaving is idempotent and frees seats.
+  await bob.leaveEvent(ev.id);
+  await bob.leaveEvent(ev.id);
+  await carol.leaveEvent(ev.id);
+  assert.equal((await alice.event(ev.id)).attendeeCount, 0);
+
+  // Concurrent last-seat HTTP 409 race with deterministic transaction barrier.
+  const raceEvent = await alice.createEvent(eventPayload({ capacity: 1 }));
+  let arrived = 0;
+  let releaseBarrier!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    releaseBarrier = resolve;
+  });
+  const baseTransaction = repo.transaction.bind(repo);
+  repo.transaction = async <T>(work: (txRepo: typeof repo) => Promise<T>): Promise<T> => {
+    const baseline = JSON.stringify([...repo.rows]);
+    const isolated = Object.create(Object.getPrototypeOf(repo)) as Memory;
+    isolated.rows = structuredClone(repo.rows);
+    const result = await work(isolated);
+    arrived++;
+    if (arrived === 2) releaseBarrier();
+    await barrier;
+    if (JSON.stringify([...repo.rows]) !== baseline) {
+      const { BackendUnavailableError } = await import(
+        "../src/lib/appwrite/provider-boundary"
+      );
+      throw new BackendUnavailableError(409);
+    }
+    repo.rows = isolated.rows;
+    return result;
+  };
+  try {
+    const outcomes = await Promise.allSettled([
+      bob.joinEvent(raceEvent.id),
+      carol.joinEvent(raceEvent.id),
+    ]);
+    const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
+    const rejected = outcomes.filter((o) => o.status === "rejected");
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.ok(rejected[0].status === "rejected");
+    assert.ok(rejected[0].reason instanceof AccessError);
+  } finally {
+    repo.transaction = baseTransaction;
+  }
+  const finalAttendees = await repo.list("event_attendees", [
+    { field: "event_id", value: raceEvent.id },
+  ]);
+  assert.equal(finalAttendees.length, 1);
+});
+
+test("MVP 6.2 events discovery supports tabs, category, date filters, NFC search, pagination and empty states", async () => {
+  const { alice, bob } = await setup();
+
+  // Create 22 upcoming events across categories, venues and dates.
+  for (let i = 1; i <= 22; i++) {
+    await alice.createEvent(
+      eventPayload({
+        title: i === 1 ? "ҚАЗАҚСТАН ФЕСТИВАЛІ" : `Шымкент митап ${i}`,
+        description: i === 2 ? "Уникальное описание про керамику" : "Описание встречи для жителей",
+        category: i <= 3 ? "music" : "community",
+        venue: i === 3 ? "Дворец Туркестан" : "Парк Независимости",
+        location: i === 4 ? "мкр. Нурсат, 15" : "ул. Байтурсынова, 10",
+        starts_at: futureIso(i === 1 ? 1 * HOUR_MS : (i + 10) * DAY_MS),
+        ends_at: futureIso(i === 1 ? 2 * HOUR_MS : (i + 10) * DAY_MS + 2 * HOUR_MS),
+      }),
+    );
+  }
+
+  // Upcoming page 1 & page 2 (20 + 2).
+  const page1 = await bob.events({ tab: "upcoming", page: 1 });
+  const page2 = await bob.events({ tab: "upcoming", page: 2 });
+  assert.equal(page1.total, 22);
+  assert.equal(page1.items.length, 20);
+  assert.equal(page1.more, true);
+  assert.equal(page2.total, 22);
+  assert.equal(page2.items.length, 2);
+  assert.equal(page2.more, false);
+
+  // Category filter.
+  const musicOnly = await bob.events({ category: "music" });
+  assert.equal(musicOnly.total, 3);
+  assert.ok(musicOnly.items.every((e) => e.category === "music"));
+
+  // Date filter: today includes event 1 (+1h..+2h) or tomorrow edge; week/month check.
+  const month = await bob.events({ date: "month" });
+  assert.ok(month.total >= 1);
+  assert.ok(month.total < 22); // events at +30..+32 days are beyond 31-day boundary depending on clock
+
+  // Create a guaranteed "today" event inside current UTC+5 day? Just test event 1 appears in "week" & "month".
+  const week = await bob.events({ date: "week" });
+  assert.ok(week.items.some((e) => e.title === "ҚАЗАҚСТАН ФЕСТИВАЛІ"));
+
+  // Case-insensitive NFC search across title, description, venue and location.
+  assert.equal(
+    (await bob.events({ q: "қазақстан фестивалі".normalize("NFD") })).total,
+    1,
+  );
+  assert.equal((await bob.events({ q: "КЕРАМИКУ" })).total, 1);
+  assert.equal((await bob.events({ q: "дворец туркестан" })).total, 1);
+  assert.equal((await bob.events({ q: "нурсат" })).total, 1);
+
+  // Empty state for nonexistent query.
+  const empty = await bob.events({ q: "абракадабра_нет_событий" });
+  assert.equal(empty.total, 0);
+  assert.equal(empty.more, false);
+  assert.deepEqual(empty.items, []);
+
+  // Invalid query > 80 chars and bad category rejected.
+  await assert.rejects(bob.events({ q: "я".repeat(81) }), AccessError);
+  await assert.rejects(bob.events({ category: "bogus" }), AccessError);
+
+  // Mine tab includes organized events (including cancelled) and joined events.
+  const firstEvent = musicOnly.items[0];
+  await bob.joinEvent(firstEvent.id);
+  const bobMine = await bob.events({ tab: "mine" });
+  assert.equal(bobMine.total, 1);
+  assert.equal(bobMine.items[0].id, firstEvent.id);
+  assert.equal(bobMine.items[0].joined, true);
+
+  await alice.cancelEvent(firstEvent.id);
+  const upcomingAfterCancel = await bob.events({ tab: "upcoming" });
+  assert.equal(upcomingAfterCancel.total, 21);
+  const aliceMine = await alice.events({ tab: "mine" });
+  assert.equal(aliceMine.total, 22);
+  assert.ok(
+    aliceMine.items.some(
+      (e) => e.id === firstEvent.id && e.status === "cancelled" && e.isOrganizer,
+    ),
+  );
+  const bobMineAfterCancel = await bob.events({ tab: "mine" });
+  assert.ok(
+    bobMineAfterCancel.items.some(
+      (e) => e.id === firstEvent.id && e.status === "cancelled",
+    ),
+  );
+});
+
+test("MVP 6.2 notifications, organizer-only access, cross-city isolation, block privacy and cover ownership", async () => {
+  const { repo, alice, bob } = await setup();
+  const outsider = new CityService(repo, { id: "outsider", name: "Outsider" });
+  await repo.create("profiles", "outsider", {
+    user_id: "outsider",
+    display_name: "Outsider",
+    city_id: "other",
+    locale: "ru",
+    onboarded: true,
+  });
+
+  const draft = "draftcover123456";
+  const ev = await alice.createEvent(
+    eventPayload({
+      cover_draft: draft,
+      cover_mime: "image/png",
+    }),
+  );
+  assert.equal(ev.cover_file_id, eventCoverFileId("alice", draft));
+  assert.notEqual(ev.cover_file_id, eventCoverFileId("bob", draft));
+  assert.equal((await bob.eventCover(ev.id)).fileId, eventCoverFileId("alice", draft));
+
+  // Non-organizer cannot edit or cancel.
+  await assert.rejects(bob.updateEvent(ev.id, eventPayload({ title: "Hijack" })), AccessError);
+  await assert.rejects(bob.cancelEvent(ev.id), AccessError);
+
+  // Cross-city resident cannot view, join, edit, cancel, or read cover.
+  await assert.rejects(outsider.event(ev.id), AccessError);
+  await assert.rejects(outsider.joinEvent(ev.id), AccessError);
+  await assert.rejects(outsider.updateEvent(ev.id, eventPayload()), AccessError);
+  await assert.rejects(outsider.cancelEvent(ev.id), AccessError);
+  await assert.rejects(outsider.eventCover(ev.id), AccessError);
+
+  // Bob joins; update & cancel notify Bob (and NOT organizer Alice).
+  await bob.joinEvent(ev.id);
+  await alice.updateEvent(ev.id, eventPayload({ title: "Новое название события" }));
+  const afterUpdate = await bob.notifications();
+  assert.equal(afterUpdate.filter((n) => n.kind === "event_updated" && n.post_id === ev.id).length, 1);
+  assert.equal((await alice.notifications()).filter((n) => n.kind === "event_updated").length, 0);
+
+  await alice.cancelEvent(ev.id);
+  const afterCancel = await bob.notifications();
+  assert.equal(afterCancel.filter((n) => n.kind === "event_cancelled" && n.post_id === ev.id).length, 1);
+  assert.equal((await alice.notifications()).filter((n) => n.kind === "event_cancelled").length, 0);
+
+  // Hidden event suppresses event notifications in notifications().
+  await repo.update("city_events", ev.id, { status: "hidden" });
+  const afterHidden = await bob.notifications();
+  assert.equal(
+    afterHidden.filter(
+      (n) => n.kind === "event_updated" || n.kind === "event_cancelled",
+    ).length,
+    0,
+  );
+
+  // Blocked organizer is hidden from upcoming & detail view, while existing attendee can still leave.
+  const ev2 = await alice.createEvent(eventPayload({ title: "Закрытое событие" }));
+  await bob.joinEvent(ev2.id);
+  await alice.connection("bob", "block", true);
+  assert.equal((await bob.events({ tab: "upcoming" })).items.some((e) => e.id === ev2.id), false);
+  await assert.rejects(bob.event(ev2.id), AccessError);
+  await bob.leaveEvent(ev2.id);
+  assert.equal(
+    (await repo.list("event_attendees", [{ field: "event_id", value: ev2.id }])).length,
+    0,
+  );
 });

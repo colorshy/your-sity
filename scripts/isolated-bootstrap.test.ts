@@ -76,19 +76,19 @@ function complete(): BootstrapSnapshot {
     ),
   };
 }
-test("empty isolated project plans database, 20 tables, buckets and deterministic seeds", () => {
+test("empty isolated project plans database, 22 tables, buckets and deterministic seeds", () => {
   const operations = planIsolatedBootstrap({ tables: [], rows: {} });
   assert.equal(
     operations.filter((x) => x.startsWith("create-table:")).length,
-    20,
+    22,
   );
   assert.equal(operations.filter((x) => x.startsWith("create-row:")).length, 8);
   assert.ok(operations.includes("create-database:" + isolatedDatabase));
   assert.ok(operations.includes("create-bucket:" + mediaBucket));
   assert.ok(operations.includes("create-bucket:" + messageBucket));
   assert.deepEqual(planIsolatedBootstrap(complete()), []);
-  assert.equal(Object.keys(fields).length, 20);
-  assert.equal(tablesForProject(true).length, 20);
+  assert.equal(Object.keys(fields).length, 22);
+  assert.equal(tablesForProject(true).length, 22);
   const sharedTables = tablesForProject(false);
   assert.equal(sharedTables.length, 13);
   for (const isolatedOnly of [
@@ -99,13 +99,58 @@ test("empty isolated project plans database, 20 tables, buckets and deterministi
     "user_preferences",
     "message_reports",
     "moderation_decisions",
+    "city_events",
+    "event_attendees",
   ]) {
     assert.equal(sharedTables.includes(isolatedOnly as (typeof tables)[number]), false);
   }
   assert.equal(isolatedProject, "6ab4b121002386b3d769");
 });
+test("MVP 6.2 dry-run delta from a 20-table MVP 6.1 snapshot plans city_events and event_attendees", () => {
+  const snapshot = complete();
+  const mvp62Tables = ["city_events", "event_attendees"];
+  const added = snapshot.tables.filter((table) =>
+    mvp62Tables.includes(table.$id),
+  );
+  assert.equal(added.length, 2);
+  snapshot.tables = snapshot.tables.filter(
+    (table) => !mvp62Tables.includes(table.$id),
+  );
+  assert.equal(snapshot.tables.length, 20);
+  assert.ok(snapshot.messageBucket);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), [
+    "create-table:city_events",
+    "create-table:event_attendees",
+  ]);
+  snapshot.tables.push(...added);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), []);
+
+  for (const tableId of mvp62Tables) {
+    const table = snapshot.tables.find((t) => t.$id === tableId)!;
+    const savedPermissions = table.$permissions;
+    table.$permissions = ['read("users")'];
+    assert.throws(
+      () => planIsolatedBootstrap(snapshot),
+      /Unsafe table policy/,
+    );
+    table.$permissions = savedPermissions;
+
+    const savedIndexes = table.indexes;
+    table.indexes = savedIndexes!.slice(0, -1);
+    assert.throws(
+      () => planIsolatedBootstrap(snapshot),
+      /Required index missing/,
+    );
+    table.indexes = savedIndexes;
+  }
+  assert.deepEqual(planIsolatedBootstrap(snapshot), []);
+});
 test("MVP 6.1 dry-run delta from a 19-table MVP 6.0 snapshot plans columns, attachment table and message bucket", () => {
   const snapshot = complete();
+  const mvp62Tables = ["city_events", "event_attendees"];
+  snapshot.tables = snapshot.tables.filter(
+    (table) => !mvp62Tables.includes(table.$id),
+  );
   const attachmentTable = snapshot.tables.find(
     (table) => table.$id === "message_attachments",
   )!;
@@ -129,12 +174,17 @@ test("MVP 6.1 dry-run delta from a 19-table MVP 6.0 snapshot plans columns, atta
     "create-column:messages.edited_at",
     "create-column:messages.deleted_at",
     "create-table:message_attachments",
+    "create-table:city_events",
+    "create-table:event_attendees",
     "create-bucket:your-city-message-files",
   ]);
   messagesTable.columns = savedColumns;
   snapshot.tables.push(attachmentTable);
   snapshot.messageBucket = savedBucket;
-  assert.deepEqual(planIsolatedBootstrap(snapshot), []);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), [
+    "create-table:city_events",
+    "create-table:event_attendees",
+  ]);
 
   attachmentTable.$permissions = ['read("users")'];
   assert.throws(() => planIsolatedBootstrap(snapshot), /Unsafe table policy/);
@@ -178,6 +228,10 @@ test("verifyMessageBucket rejects unsafe permissions, wrong extensions or disabl
 });
 test("MVP 6.0 dry-run delta from a 17-table lab plans exactly 3 tables", () => {
   const snapshot = complete();
+  const laterTables = ["city_events", "event_attendees"];
+  snapshot.tables = snapshot.tables.filter(
+    (table) => !laterTables.includes(table.$id),
+  );
   const mvp6Tables = [
     "user_preferences",
     "message_reports",
@@ -195,9 +249,14 @@ test("MVP 6.0 dry-run delta from a 17-table lab plans exactly 3 tables", () => {
     "create-table:user_preferences",
     "create-table:message_reports",
     "create-table:moderation_decisions",
+    "create-table:city_events",
+    "create-table:event_attendees",
   ]);
   snapshot.tables.push(...added);
-  assert.deepEqual(planIsolatedBootstrap(snapshot), []);
+  assert.deepEqual(planIsolatedBootstrap(snapshot), [
+    "create-table:city_events",
+    "create-table:event_attendees",
+  ]);
 
   const messageReports = snapshot.tables.find(
     (table) => table.$id === "message_reports",

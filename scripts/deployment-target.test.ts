@@ -274,7 +274,7 @@ test("all eight bindings require a unique branch-only Preview override", () => {
   }
 });
 
-test("live permissions spec targets isolatedProjectId and checks message_attachments denial", () => {
+test("live permissions spec targets isolatedProjectId and checks private table denials", () => {
   const spec = readFileSync(
     join(process.cwd(), "live-tests", "permissions.spec.ts"),
     "utf8",
@@ -284,4 +284,6 @@ test("live permissions spec targets isolatedProjectId and checks message_attachm
   assert.equal(spec.includes('"X-Appwrite-Project": "your-city"'), false);
   assert.equal(spec.includes("'X-Appwrite-Project': 'your-city'"), false);
   assert.match(spec, /"message_attachments"/);
+  assert.match(spec, /"city_events"/);
+  assert.match(spec, /"event_attendees"/);
 });

@@ -255,3 +255,32 @@ redacts `messages.body` to `"[deleted]"`, sets `deleted_at`, marks its
 `message_attachments` rows `ready=false`, deletes file bytes from
 `your-city-message-files`, and preserves previously submitted `message_reports`
 and their minimized `evidence_excerpt` snapshots.
+
+## MVP 6.2 — City Events schema proposal (NOT APPLIED)
+
+Target only the isolated Frankfurt project `6ab4b121002386b3d769` and database
+`your_city_db`. **No cloud migration has been run.** The shared `your-city`
+project stays pinned at 13 tables (`tablesForProject(false)`). The isolated
+contract expands from 20 to 22 tables. Event cover images reuse the existing
+private `your-city-post-media` bucket (no new bucket required).
+
+From a complete 20-table MVP 6.1 snapshot (with `your-city-message-files`),
+`planIsolatedBootstrap` emits exactly two operations:
+
+1. `create-table:city_events` (enabled, `rowSecurity=false`, `$permissions=[]`):
+   - Required columns: `city_id` (36), `organizer_id` (36), `title` (120), `description` (3000), `category` (24), `starts_at` (32), `ends_at` (32), `location` (160), `venue` (120), `status` (16: `scheduled`/`cancelled`/`hidden`).
+   - Optional nullable columns (`default=null`): `capacity` (integer), `cover_file_id` (string 36), `cover_mime` (string 32).
+   - Indexes: key `yc_events_city_status` (`city_id`, `status`), key `yc_events_organizer` (`organizer_id`, `status`), key `yc_events_category` (`city_id`, `category`).
+2. `create-table:event_attendees` (enabled, `rowSecurity=false`, `$permissions=[]`):
+   - Row `$id = membershipId(user_id, event_id)`.
+   - Required columns: `event_id` (36), `user_id` (36), `status` (16: `going`).
+   - Indexes: unique `yc_event_attendee_pair` (`event_id`, `user_id`), key `yc_event_attendees_event` (`event_id`), key `yc_event_attendees_user` (`user_id`).
+
+Existing `notifications.kind` (`string(16)`) already accommodates `event_updated`
+(13 chars) and `event_cancelled` (15 chars) with no schema change.
+
+**Pre-migration CLI note:** update `scripts/isolated-bootstrap.ts` CLI runner to
+also read, create and verify `messageBucket` (`your-city-message-files`) before
+running `--isolated --apply` against `6ab4b121002386b3d769`. Also update
+`src/lib/migrations/media-cleanup.ts` to exempt active `city_events.cover_file_id`
+rows before scheduling automated orphan cleanup.

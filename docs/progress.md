@@ -759,3 +759,20 @@ Fresh local verification on Node `v24.22.1` / npm `11.19.1` (system Chrome via `
 - Initial full Playwright run (96 tests): 90 passed / 6 failed (all 6 in `multiuser.spec.ts:753` and `mvp6-safety.spec.ts:158` due to always-mounted `<textarea>` inside closed `<details class="message-edit">` duplicating message text, plus a `kk-KZ` ICU hydration mismatch on `title`). Fixed in `src/components/backend/messenger-thread.tsx` via lazy mount on `<details onToggle>` and deterministic `Asia/Almaty` formatting.
 - Post-fix targeted rerun (`multiuser.spec.ts:676`, `mvp6-safety.spec.ts`, `mvp61-messenger.spec.ts`): 9/9 passed (4.8m, 0 hydration warnings).
 - Final full Playwright run on MVP 6.1 revision (`npm test -- --reporter=list`): **96 / 96 passed (15.6m, exit 0)** across `tablet`, `desktop`, and `mobile`.
+
+## MVP 6.2 — City Events
+
+Based on verified MVP 6.1 commit `49b3d7c38d2f354f7068422955d500c2b7e0e1e9`. All social feed, Messenger 2.0, privacy, moderation, resident discovery, localization and 5-item mobile navigation features are preserved. No push, deployment, cloud migration or Production change was performed.
+
+- **Schema proposal (isolated-only, unapplied):** Added `city_events` and `event_attendees` to `types.ts`, `schema.ts`, `store.ts`, `isolated-bootstrap.ts`, `readiness.ts` and `live-tests/permissions.spec.ts`. Shared `your-city` stays at 13 tables; isolated expands from 20 to 22 tables. Event covers reuse `your-city-post-media` with deterministic per-owner IDs (`eventCoverFileId`). `notifications.kind` adds `event_updated` and `event_cancelled` (no schema change). See [MVP 6.2 notes](product/MVP_6_2.md) and [BACKEND_REQUIREMENTS.md](../BACKEND_REQUIREMENTS.md).
+- **Backend & media:** Pure client-safe `src/lib/events.ts` (8 bilingual categories + deterministic `Asia/Almaty` UTC+5 helpers), `CityService` event methods (`createEvent`, `updateEvent`, `cancelEvent`, `events`, `event`, `joinEvent`, `leaveEvent`, `eventCover`, event-aware `notifications()`), chunked cover routes (`POST /api/events/cover/upload`, `GET /api/events/cover/[id]`), and `src/app/event-actions.ts`. Concurrent last-seat joins retry cleanly via `messageTransaction` + `fenceParticipants`.
+- **Frontend & navigation:** Added `/events` (`Предстоящие` / `Мои события`, search, category & date filters, pagination, empty states), `/events/create`, `/events/[id]` (cover, details, join/leave, capacity status, organizer edit & cancel), shared `EventForm` with chunked cover upload & progress, `/notifications` event links, and RU/KK `Notice` copy. Added `/events` to the desktop/tablet sidebar and mobile `"Ещё"` popover while keeping the bottom bar strictly at 5 items.
+
+Fresh local verification on Node `v24.22.1` / npm `11.19.1` (system Chrome via `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`):
+
+- `npm run lint`: passed (0 errors, 0 warnings); `npm run typecheck`: passed; `npm run build`: passed (28/28 routes).
+- Node suites: `test:security` 33/33, `test:social` 63/63 (initial 62/63 test-side `outsider.onboard` fix), `test:multiuser` 46/46 (initial 45/46 same test fix), `test:migration` 11/11, `test:operations` 15/15, `test:deployment` 13/13, `test:bootstrap` 12/12.
+- `npx playwright test tests/mvp62-events.spec.ts --reporter=list`: 3/3 passed (1.8m, rerun #2 after tightening two strict-mode `role="status"` test selectors).
+- Full Playwright (`npm test -- --reporter=list`): **99 / 99 passed (20.3m, exit 0)** across `tablet`, `desktop`, and `mobile`.
+
+Pre-migration follow-up items: update `scripts/isolated-bootstrap.ts` CLI runner for `your-city-message-files`, exempt active event covers from `media-cleanup.ts`, add event moderation/reporting in MVP 6.3, and complete approved hosted gates.
