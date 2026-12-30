@@ -10,6 +10,7 @@ export default defineConfig({
     "**/tests/multiuser.spec.ts",
     "**/live-tests/permissions.spec.ts",
     "**/live-tests/lifecycle.spec.ts",
+    "**/live-tests/mvp6-acceptance.spec.ts",
   ],
   projects: [
     { name: "accounts", testMatch: "**/tests/multiuser.spec.ts" },
@@ -22,6 +23,11 @@ export default defineConfig({
       name: "permissions",
       testMatch: "**/live-tests/permissions.spec.ts",
       dependencies: ["lifecycle"],
+    },
+    {
+      name: "mvp6",
+      testMatch: "**/live-tests/mvp6-acceptance.spec.ts",
+      dependencies: ["permissions"],
     },
   ],
   workers: 1,
