@@ -11,6 +11,7 @@ import {
   UserRound,
   Shield,
   MessageCircle,
+  Calendar,
 } from "lucide-react";
 const items = [
   { href: "/feed", kk: "Лента", ru: "Лента", Icon: Home },
@@ -25,16 +26,28 @@ export function AppNav({
   locale,
   moderator = false,
   messages = false,
+  events = false,
   mobile = false,
 }: {
   locale: string;
   moderator?: boolean;
   messages?: boolean;
+  events?: boolean;
   mobile?: boolean;
 }) {
   const path = usePathname();
   const links = [
     ...items,
+    ...(events
+      ? [
+          {
+            href: "/events",
+            kk: "Оқиғалар",
+            ru: "События",
+            Icon: Calendar,
+          },
+        ]
+      : []),
     ...(messages
       ? [
           {

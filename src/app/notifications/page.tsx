@@ -51,6 +51,8 @@ export default async function Page({
     comment: t("Пікір қалдырды", "Оставил комментарий"),
     friend_request: t("Достық сұрауын жіберді", "Отправил заявку в друзья"),
     friend_accepted: t("Достық сұрауын қабылдады", "Принял заявку в друзья"),
+    event_updated: t("Оқиғаны жаңартты", "Обновил(а) событие"),
+    event_cancelled: t("Оқиғаны болдырмады", "Отменил(а) событие"),
   };
   return (
     <Shell>
@@ -77,19 +79,24 @@ export default async function Page({
                 {t("Чатты ашу", "Открыть чат")}
               </Link>
             )}
-            {n.post_id && (
-              <Link
-                href={
-                  "/posts/" +
-                  n.post_id +
-                  (n.comment_id
-                    ? "?comment=" + n.comment_id + "#comment-" + n.comment_id
-                    : "")
-                }
-              >
-                {t("Талқылау", "Обсуждение")}
-              </Link>
-            )}
+            {n.post_id &&
+              (n.kind === "event_updated" || n.kind === "event_cancelled" ? (
+                <Link href={"/events/" + n.post_id}>
+                  {t("Оқиғаны ашу", "Открыть событие")}
+                </Link>
+              ) : (
+                <Link
+                  href={
+                    "/posts/" +
+                    n.post_id +
+                    (n.comment_id
+                      ? "?comment=" + n.comment_id + "#comment-" + n.comment_id
+                      : "")
+                  }
+                >
+                  {t("Талқылау", "Обсуждение")}
+                </Link>
+              ))}
             {!n.is_read ? (
               <form action={readNotification}>
                 <input type="hidden" name="notification" value={n.id} />

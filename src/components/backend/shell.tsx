@@ -29,6 +29,7 @@ export async function Shell({ children }: { children: React.ReactNode }) {
           locale={locale}
           moderator={context?.service.isModerator()}
           messages={onboarded && context?.service.repo.supportsMessages}
+          events={onboarded && context?.service.repo.supportsEvents}
         />
         <Link className="app-create" href="/create">
           {t("Жазба жасау", "Создать публикацию")}
@@ -86,6 +87,7 @@ export async function Shell({ children }: { children: React.ReactNode }) {
           moderator={context?.service.isModerator()}
           locale={locale}
           messages={onboarded && context?.service.repo.supportsMessages}
+          events={onboarded && context?.service.repo.supportsEvents}
         />
       </div>
     </div>
@@ -147,10 +149,12 @@ export async function Notice({
                         "Енгізілген мәндерді тексеріңіз.",
                         "Проверьте введённые значения.",
                       )
-                    : t(
-                        "Сұрау орындалмады. Деректерді тексеріп, қайталаңыз.",
-                        "Запрос не выполнен. Проверьте данные и повторите.",
-                      )}
+                    : error === "event_full"
+                      ? t("Бос орындар қалмады.", "Свободных мест больше нет.")
+                      : t(
+                          "Сұрау орындалмады. Деректерді тексеріп, қайталаңыз.",
+                          "Запрос не выполнен. Проверьте данные и повторите.",
+                        )}
         </p>
       )}
       {message === "verify" && (
@@ -212,6 +216,25 @@ export async function Notice({
       )}
       {message === "deleted" && (
         <p role="status">{t("Хабар өшірілді.", "Сообщение удалено.")}</p>
+      )}
+      {message === "event_created" && (
+        <p role="status">{t("Оқиға жасалды.", "Событие создано.")}</p>
+      )}
+      {message === "event_updated" && (
+        <p role="status">{t("Оқиға жаңартылды.", "Событие обновлено.")}</p>
+      )}
+      {message === "event_cancelled" && (
+        <p role="status">{t("Оқиға болдырылмады.", "Событие отменено.")}</p>
+      )}
+      {message === "event_joined" && (
+        <p role="status">
+          {t("Сіз оқиғаға қатысасыз.", "Вы записались на событие.")}
+        </p>
+      )}
+      {message === "event_left" && (
+        <p role="status">
+          {t("Қатысудан бас тарттыңыз.", "Вы отменили участие.")}
+        </p>
       )}
     </>
   );
