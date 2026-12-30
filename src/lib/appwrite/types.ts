@@ -1,3 +1,4 @@
+import type { EventCategory, EventStatus } from "../events";
 export type Base = { id: string; created_at: string };
 export type Profile = Base & {
   social_version?: string | null;
@@ -128,6 +129,26 @@ export type MessageAttachment = Base & {
   position: number;
   ready: boolean;
 };
+export type CityEvent = Base & {
+  city_id: string;
+  organizer_id: string;
+  title: string;
+  description: string;
+  category: EventCategory;
+  starts_at: string;
+  ends_at: string;
+  location: string;
+  venue: string;
+  capacity?: number | null;
+  cover_file_id?: string | null;
+  cover_mime?: string | null;
+  status: EventStatus;
+};
+export type EventAttendee = Base & {
+  event_id: string;
+  user_id: string;
+  status: "going";
+};
 export type Notification = Base & {
   recipient_id: string;
   actor_id: string;
@@ -139,7 +160,9 @@ export type Notification = Base & {
     | "repost"
     | "friend_request"
     | "friend_accepted"
-    | "direct_message";
+    | "direct_message"
+    | "event_updated"
+    | "event_cancelled";
   post_id?: string | null;
   comment_id?: string | null;
   is_read: boolean;
@@ -165,6 +188,8 @@ export type Rows = {
   user_preferences: UserPreference;
   message_reports: MessageReport;
   moderation_decisions: ModerationDecision;
+  city_events: CityEvent;
+  event_attendees: EventAttendee;
 };
 export type Table = keyof Rows;
 export type Filter = {
@@ -184,6 +209,7 @@ export interface Repository {
   readonly supportsPreferences?: boolean;
   readonly supportsMessageReports?: boolean;
   readonly supportsModerationHistory?: boolean;
+  readonly supportsEvents?: boolean;
   get<K extends Table>(table: K, id: string): Promise<Rows[K] | null>;
   list<K extends Table>(
     table: K,

@@ -103,6 +103,24 @@ export async function verifyBackend(repo: Repository) {
           ),
         ]
       : []),
+    ...(repo.supportsEvents
+      ? [
+          repo.list(
+            "city_events",
+            [
+              { field: "city_id", value: "shymkent" },
+              { field: "status", value: "scheduled" },
+            ],
+            { limit: 1 },
+          ),
+          repo.list("event_attendees", [{ field: "event_id", value: probe }], {
+            limit: 1,
+          }),
+          repo.list("event_attendees", [{ field: "user_id", value: probe }], {
+            limit: 1,
+          }),
+        ]
+      : []),
     repo.list("post_likes", [{ field: "user_id", value: probe }], { limit: 1 }),
     repo.list("post_likes", [{ field: "post_id", value: probe }], { limit: 1 }),
     repo.list("bookmarks", [{ field: "user_id", value: probe }], {

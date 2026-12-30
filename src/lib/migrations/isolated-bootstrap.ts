@@ -290,6 +290,36 @@ export const definitions: Record<Table, Definition> = {
       type: i.type as "key" | "unique",
     })),
   },
+  city_events: {
+    columns: [
+      string("city_id"),
+      string("organizer_id"),
+      string("title", 120),
+      string("description", 3000),
+      string("category", 24),
+      string("starts_at", 32),
+      string("ends_at", 32),
+      string("location", 160),
+      string("venue", 120),
+      { key: "capacity", type: "integer", required: false },
+      string("cover_file_id", 36, false),
+      string("cover_mime", 32, false),
+      string("status", 16),
+    ],
+    indexes: [
+      index("yc_events_city_status", ["city_id", "status"]),
+      index("yc_events_organizer", ["organizer_id", "status"]),
+      index("yc_events_category", ["city_id", "category"]),
+    ],
+  },
+  event_attendees: {
+    columns: [string("event_id"), string("user_id"), string("status", 16)],
+    indexes: [
+      index("yc_event_attendee_pair", ["event_id", "user_id"], "unique"),
+      index("yc_event_attendees_event", ["event_id"]),
+      index("yc_event_attendees_user", ["user_id"]),
+    ],
+  },
 };
 export const seedRows = [
   {

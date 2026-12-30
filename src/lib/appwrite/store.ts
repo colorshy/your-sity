@@ -10,7 +10,9 @@ type OptionalTable =
   | "message_attachments"
   | "user_preferences"
   | "message_reports"
-  | "moderation_decisions";
+  | "moderation_decisions"
+  | "city_events"
+  | "event_attendees";
 export class AppwriteRepository implements Repository {
   constructor(
     private db: TablesDB,
@@ -39,6 +41,9 @@ export class AppwriteRepository implements Repository {
   get supportsModerationHistory() {
     return Boolean(this.schemas.moderation_decisions);
   }
+  get supportsEvents() {
+    return Boolean(this.schemas.city_events && this.schemas.event_attendees);
+  }
   private schema(table: Table) {
     const schema = this.schemas[table];
     if (!schema) throw new Error("Unavailable table");
@@ -58,6 +63,11 @@ export class AppwriteRepository implements Repository {
       value.reply_to_id ??= null;
       value.edited_at ??= null;
       value.deleted_at ??= null;
+    }
+    if (table === "city_events") {
+      value.capacity ??= null;
+      value.cover_file_id ??= null;
+      value.cover_mime ??= null;
     }
     if (table === "communities") {
       if (typeof row.category === "string") value.category = row.category;

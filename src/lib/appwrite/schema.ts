@@ -119,6 +119,26 @@ export const fields: Record<Table, Record<string, string[]>> = {
     outcome: ["outcome"],
     reason: ["reason"],
   },
+  city_events: {
+    city_id: ["city_id"],
+    organizer_id: ["organizer_id"],
+    title: ["title"],
+    description: ["description"],
+    category: ["category"],
+    starts_at: ["starts_at"],
+    ends_at: ["ends_at"],
+    location: ["location"],
+    venue: ["venue"],
+    capacity: ["capacity"],
+    cover_file_id: ["cover_file_id"],
+    cover_mime: ["cover_mime"],
+    status: ["status"],
+  },
+  event_attendees: {
+    event_id: ["event_id"],
+    user_id: ["user_id"],
+    status: ["status"],
+  },
   post_media: {
     post_id: ["post_id"],
     file_id: ["file_id"],
@@ -140,6 +160,7 @@ export const uniqueFields: Partial<Record<Table, string[]>> = {
   messages: ["dialog_id", "sequence"],
   message_attachments: ["file_id"],
   user_preferences: ["user_id"],
+  event_attendees: ["event_id", "user_id"],
 };
 export const tables = Object.keys(fields) as Table[];
 export function tablesForProject(isolated: boolean) {
@@ -155,6 +176,8 @@ export function tablesForProject(isolated: boolean) {
             "user_preferences",
             "message_reports",
             "moderation_decisions",
+            "city_events",
+            "event_attendees",
           ].includes(table),
       );
 }
@@ -261,6 +284,7 @@ export function inspectSchema(
               "right_sent",
               "left_read",
               "right_read",
+              "capacity",
             ].includes(field)
           ? c.type !== "integer"
           : ![
@@ -281,6 +305,8 @@ export function inspectSchema(
           ["reply_to_id", "edited_at", "deleted_at"].includes(field)) ||
         (table === "message_reports" &&
           ["description", "reviewer_id"].includes(field)) ||
+        (table === "city_events" &&
+          ["capacity", "cover_file_id", "cover_mime"].includes(field)) ||
         (table === "notifications" &&
           ["post_id", "comment_id"].includes(field))) &&
       (c.required || c.default != null)
@@ -306,6 +332,8 @@ export function inspectSchema(
         "user_preferences",
         "message_reports",
         "moderation_decisions",
+        "city_events",
+        "event_attendees",
       ].includes(table) &&
       !(
         table === "messages" &&
@@ -318,6 +346,10 @@ export function inspectSchema(
         table === "message_reports" &&
         ["description", "reviewer_id"].includes(field)
       ) &&
+      !(
+        table === "city_events" &&
+        ["capacity", "cover_file_id", "cover_mime"].includes(field)
+      ) &&
       (!c.required || c.default != null)
     )
       throw new Error(
@@ -325,45 +357,65 @@ export function inspectSchema(
       );
     const capacity = stringCapacity(c);
     const minimum =
-      field === "last_message_at" || ["edited_at", "deleted_at"].includes(field)
+      field === "last_message_at" ||
+      ["edited_at", "deleted_at", "starts_at", "ends_at"].includes(field)
         ? 24
-        : field === "file_name"
+        : field === "title" || field === "venue"
           ? 120
-          : field === "mime"
-            ? table === "message_attachments"
-              ? 64
-              : 32
-            : field === "body"
-          ? table === "posts"
-            ? 5000
-            : 2000
-          : field === "display_name"
-            ? 80
-            : field === "description"
-              ? 1000
-              : field === "evidence_excerpt"
-                ? 500
-                : field === "reason"
-                  ? table === "moderation_decisions"
-                    ? 500
-                    : 1000
-                  : field.endsWith("_id") || field === "social_version"
-                    ? 36
-                    : ["category", "outcome", "evidence_created_at"].includes(
-                          field,
-                        )
-                      ? 32
-                      : [
-                            "kind",
-                            "dm_policy",
-                            "report_type",
-                            "from_status",
-                            "to_status",
-                          ].includes(field) ||
-                          (["friendships", "message_reports"].includes(table) &&
-                            field === "status")
-                        ? 16
-                        : 0;
+          : field === "location"
+            ? 160
+            : field === "file_name"
+              ? 120
+              : field === "mime"
+                ? table === "message_attachments"
+                  ? 64
+                  : 32
+                : field === "cover_mime"
+                  ? 32
+                  : field === "body"
+                    ? table === "posts"
+                      ? 5000
+                      : 2000
+                    : field === "display_name"
+                      ? 80
+                      : field === "description"
+                        ? table === "city_events"
+                          ? 3000
+                          : 1000
+                        : field === "evidence_excerpt"
+                          ? 500
+                          : field === "reason"
+                            ? table === "moderation_decisions"
+                              ? 500
+                              : 1000
+                            : field.endsWith("_id") ||
+                                field === "social_version"
+                              ? 36
+                              : field === "category"
+                                ? table === "city_events"
+                                  ? 24
+                                  : 32
+                                : [
+                                      "outcome",
+                                      "evidence_created_at",
+                                    ].includes(field)
+                                  ? 32
+                                  : [
+                                        "kind",
+                                        "dm_policy",
+                                        "report_type",
+                                        "from_status",
+                                        "to_status",
+                                      ].includes(field) ||
+                                      ([
+                                        "friendships",
+                                        "message_reports",
+                                        "city_events",
+                                        "event_attendees",
+                                      ].includes(table) &&
+                                        field === "status")
+                                    ? 16
+                                    : 0;
     if (minimum && capacity < minimum)
       throw new Error("Content column too short: " + table + "." + field);
     if (field === "status" && c.elements) {
@@ -373,7 +425,11 @@ export function inspectSchema(
           ? ["open", "under_review", "resolved"]
           : table === "friendships"
             ? ["pending", "accepted", "declined", "cancelled"]
-            : ["published", "hidden", "deleted"])
+            : table === "city_events"
+              ? ["scheduled", "cancelled", "hidden"]
+              : table === "event_attendees"
+                ? ["going"]
+                : ["published", "hidden", "deleted"])
         if (!c.elements.includes(v))
           throw new Error("Unsupported status enum: " + table);
     }
@@ -408,7 +464,9 @@ export function inspectSchema(
     table === "dialogs" ||
     table === "message_attachments" ||
     table === "message_reports" ||
-    table === "moderation_decisions"
+    table === "moderation_decisions" ||
+    table === "city_events" ||
+    table === "event_attendees"
   ) {
     const required =
       table === "post_reposts"
@@ -420,13 +478,21 @@ export function inspectSchema(
             : table === "message_attachments"
               ? [["message_id"], ["dialog_id"]]
               : table === "message_reports"
-              ? [["status"], ["dialog_id"], ["reported_user_id"]]
-              : table === "moderation_decisions"
-                ? [["report_id"], ["reviewer_id"]]
-                : [
-                    ["requester_id", "status"],
-                    ["recipient_id", "status"],
-                  ];
+                ? [["status"], ["dialog_id"], ["reported_user_id"]]
+                : table === "moderation_decisions"
+                  ? [["report_id"], ["reviewer_id"]]
+                  : table === "city_events"
+                    ? [
+                        ["city_id", "status"],
+                        ["organizer_id", "status"],
+                        ["city_id", "category"],
+                      ]
+                    : table === "event_attendees"
+                      ? [["event_id"], ["user_id"]]
+                      : [
+                          ["requester_id", "status"],
+                          ["recipient_id", "status"],
+                        ];
     for (const columns of required) {
       if (
         !metadata.indexes?.some(

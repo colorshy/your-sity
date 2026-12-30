@@ -27,6 +27,9 @@ export class Memory implements Repository {
   get supportsModerationHistory() {
     return true;
   }
+  get supportsEvents() {
+    return true;
+  }
   rows = new Map<string, Base & Record<string, unknown>>();
   async get<K extends Table>(table: K, id: string) {
     return (this.rows.get(table + ":" + id) as Rows[K]) ?? null;

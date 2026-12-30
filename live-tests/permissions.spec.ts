@@ -149,6 +149,8 @@ test("live moderator decisions, forged ownership and direct Appwrite private-tab
         "user_preferences",
         "message_reports",
         "moderation_decisions",
+        "city_events",
+        "event_attendees",
       ]) {
         const response = await client.get(
           endpoint + "/tablesdb/your_city_db/tables/" + table + "/rows",

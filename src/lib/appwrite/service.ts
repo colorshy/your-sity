@@ -17,7 +17,15 @@ import type {
   MessageReportCategory,
   ModerationDecision,
   ModerationReportType,
+  CityEvent,
 } from "./types";
+import {
+  eventDateRange,
+  isEventCategory,
+  isEventDateFilter,
+  type EventCategory,
+  type EventDateFilter,
+} from "../events";
 import { draftLifetimeMs } from "./media-limits";
 import {
   isAttachmentMime,
@@ -100,6 +108,33 @@ export type ChatSearchResult = {
   edited: boolean;
   attachmentCount: number;
 };
+export type EventInput = {
+  title: string;
+  description: string;
+  category: string;
+  starts_at: string;
+  ends_at: string;
+  location: string;
+  venue: string;
+  capacity?: number | null;
+  cover_draft?: string;
+  cover_mime?: string;
+};
+export type EventSummary = CityEvent & {
+  organizerName: string;
+  attendeeCount: number;
+  joined: boolean;
+  isOrganizer: boolean;
+  isFull: boolean;
+  canJoin: boolean;
+  coverUrl: string | null;
+};
+export type EventDetail = EventSummary & {
+  organizer: { id: string; display_name: string };
+};
+const EVENT_COVER_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_EVENT_DURATION_MS = 14 * 86400 * 1000;
+const CANCELLED_MINE_RETENTION_MS = 7 * 86400 * 1000;
 const DM_POLICIES: readonly DmPolicy[] = ["everyone", "friends", "nobody"];
 const MESSAGE_REPORT_CATEGORIES: readonly MessageReportCategory[] = [
   "spam",
@@ -113,6 +148,56 @@ export const membershipId = (user: string, community: string) =>
     .update(JSON.stringify([user, community]))
     .digest("hex")
     .slice(0, 32);
+export const eventCoverFileId = (ownerId: string, draftId: string) =>
+  membershipId(ownerId, JSON.stringify(["event_cover", draftId]));
+function validateEventInput(input: EventInput, nowMs = Date.now()) {
+  const title = text(input.title, 3, 120);
+  const description = text(input.description, 10, 3000);
+  if (!isEventCategory(input.category)) throw new AccessError("Invalid input");
+  const category: EventCategory = input.category;
+  const rawStart = input.starts_at.trim();
+  const rawEnd = input.ends_at.trim();
+  const startsMs = Date.parse(rawStart);
+  const endsMs = Date.parse(rawEnd);
+  if (
+    !Number.isFinite(startsMs) ||
+    !Number.isFinite(endsMs) ||
+    endsMs <= startsMs ||
+    endsMs - startsMs > MAX_EVENT_DURATION_MS ||
+    endsMs <= nowMs
+  )
+    throw new AccessError("Invalid input");
+  const location = text(input.location, 2, 160);
+  const venue = text(input.venue, 2, 120);
+  let capacity: number | null = null;
+  if (input.capacity !== null && input.capacity !== undefined) {
+    if (
+      typeof input.capacity !== "number" ||
+      !Number.isInteger(input.capacity) ||
+      input.capacity < 1 ||
+      input.capacity > 10000
+    )
+      throw new AccessError("Invalid input");
+    capacity = input.capacity;
+  }
+  const draft = input.cover_draft?.trim() ?? "";
+  const mime = input.cover_mime?.trim() ?? "";
+  if (Boolean(draft) !== Boolean(mime)) throw new AccessError("Invalid input");
+  if (draft && (!validId(draft) || !EVENT_COVER_MIMES.has(mime)))
+    throw new AccessError("Invalid input");
+  return {
+    title,
+    description,
+    category,
+    starts_at: new Date(startsMs).toISOString(),
+    ends_at: new Date(endsMs).toISOString(),
+    location,
+    venue,
+    capacity,
+    cover_draft: draft || null,
+    cover_mime: mime || null,
+  };
+}
 function friendshipId(left: string, right: string) {
   const [first, second] = [left, right].sort();
   return membershipId(first, second);
@@ -2037,13 +2122,16 @@ export class CityService {
     return posts.slice(offset, offset + 21);
   }
   async notifications(page = 1) {
-    const [hidden, communities] = await Promise.all([
+    const [resident, hidden, communities] = await Promise.all([
+      this.resident(),
       this.hiddenAuthors(),
       this.communities(),
     ]);
     const city = new Set(communities.map((c) => c.id));
     const offset = pageOffset(page);
     const visible: Notification[] = [];
+    const isEventNotif = (n: Notification) =>
+      n.kind === "event_updated" || n.kind === "event_cancelled";
     for (let cursor = 0; cursor < 1000; cursor += 50) {
       const batch = await this.repo.list(
         "notifications",
@@ -2053,17 +2141,25 @@ export class CityService {
       const candidates = batch.filter(
         (n) => n.actor_id !== this.actor.id && !hidden.has(n.actor_id),
       );
-      const [posts, comments] = await Promise.all([
+      const eventIds = candidates.flatMap((n) =>
+        isEventNotif(n) && n.post_id ? [n.post_id] : [],
+      );
+      const [posts, comments, events] = await Promise.all([
         this.rowsByIds(
           "posts",
           "id",
-          candidates.flatMap((n) => (n.post_id ? [n.post_id] : [])),
+          candidates.flatMap((n) =>
+            !isEventNotif(n) && n.post_id ? [n.post_id] : [],
+          ),
         ),
         this.rowsByIds(
           "comments",
           "id",
           candidates.flatMap((n) => (n.comment_id ? [n.comment_id] : [])),
         ),
+        this.repo.supportsEvents && eventIds.length
+          ? this.rowsByIds("city_events", "id", eventIds)
+          : Promise.resolve([] as CityEvent[]),
       ]);
       const visiblePosts = new Set(
         posts
@@ -2075,16 +2171,28 @@ export class CityService {
           )
           .map((p) => p.id),
       );
+      const visibleEvents = new Set(
+        events
+          .filter(
+            (ev) =>
+              ev.city_id === resident.city_id &&
+              ev.status !== "hidden" &&
+              !hidden.has(ev.organizer_id),
+          )
+          .map((ev) => ev.id),
+      );
       const visibleComments = new Map(
         comments
           .filter((c) => c.status === "published" && !hidden.has(c.author_id))
           .map((c) => [c.id, c.post_id]),
       );
       visible.push(
-        ...candidates.filter(
-          (n) =>
-            (!n.post_id || visiblePosts.has(n.post_id)) &&
-            (!n.comment_id || visibleComments.get(n.comment_id) === n.post_id),
+        ...candidates.filter((n) =>
+          isEventNotif(n)
+            ? Boolean(n.post_id && visibleEvents.has(n.post_id))
+            : (!n.post_id || visiblePosts.has(n.post_id)) &&
+              (!n.comment_id ||
+                visibleComments.get(n.comment_id) === n.post_id),
         ),
       );
       if (visible.length > offset + 20 || batch.length < 50)
@@ -2377,5 +2485,359 @@ export class CityService {
     return profiles
       .filter((p) => ids.includes(p.user_id))
       .map((p) => ({ id: p.user_id, display_name: p.display_name }));
+  }
+  async createEvent(input: EventInput): Promise<CityEvent> {
+    if (!this.repo.supportsEvents) throw new AccessError();
+    const validated = validateEventInput(input);
+    return this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor, this.moderators);
+      const resident = await svc.resident();
+      const cover_file_id = validated.cover_draft
+        ? eventCoverFileId(this.actor.id, validated.cover_draft)
+        : null;
+      return repo.create("city_events", id(), {
+        city_id: resident.city_id,
+        organizer_id: this.actor.id,
+        title: validated.title,
+        description: validated.description,
+        category: validated.category,
+        starts_at: validated.starts_at,
+        ends_at: validated.ends_at,
+        location: validated.location,
+        venue: validated.venue,
+        capacity: validated.capacity,
+        cover_file_id,
+        cover_mime: validated.cover_mime,
+        status: "scheduled",
+      });
+    });
+  }
+  async updateEvent(eventId: string, input: EventInput): Promise<CityEvent> {
+    if (!this.repo.supportsEvents || !validId(eventId)) throw new AccessError();
+    const validated = validateEventInput(input);
+    return this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor, this.moderators);
+      const resident = await svc.resident();
+      const existing = await repo.get("city_events", eventId);
+      if (!existing || existing.city_id !== resident.city_id)
+        throw new AccessError();
+      owner(this.actor.id, existing.organizer_id);
+      if (existing.status !== "scheduled")
+        throw new AccessError("Event cannot be edited");
+      await svc.fenceParticipants([]);
+      const attendees = await svc.allRows("event_attendees", [
+        { field: "event_id", value: eventId },
+        { field: "status", value: "going" },
+      ]);
+      if (
+        validated.capacity !== null &&
+        validated.capacity < attendees.length
+      )
+        throw new AccessError("Event capacity below attendee count");
+      const cover_file_id = validated.cover_draft
+        ? eventCoverFileId(this.actor.id, validated.cover_draft)
+        : (existing.cover_file_id ?? null);
+      const cover_mime = validated.cover_draft
+        ? validated.cover_mime
+        : (existing.cover_mime ?? null);
+      const updated = await repo.update("city_events", eventId, {
+        title: validated.title,
+        description: validated.description,
+        category: validated.category,
+        starts_at: validated.starts_at,
+        ends_at: validated.ends_at,
+        location: validated.location,
+        venue: validated.venue,
+        capacity: validated.capacity,
+        cover_file_id,
+        cover_mime,
+      });
+      const updateToken = id();
+      for (const att of attendees) {
+        if (att.user_id === this.actor.id) continue;
+        await svc.notify(
+          att.user_id,
+          "event_updated",
+          eventId + ":" + updateToken,
+          eventId,
+        );
+      }
+      return updated;
+    });
+  }
+  async cancelEvent(eventId: string): Promise<void> {
+    if (!this.repo.supportsEvents || !validId(eventId)) throw new AccessError();
+    await this.repo.transaction(async (repo) => {
+      const svc = new CityService(repo, this.actor, this.moderators);
+      const resident = await svc.resident();
+      const existing = await repo.get("city_events", eventId);
+      if (!existing || existing.city_id !== resident.city_id)
+        throw new AccessError();
+      owner(this.actor.id, existing.organizer_id);
+      if (existing.status === "cancelled") return;
+      if (existing.status === "hidden") throw new AccessError();
+      await svc.fenceParticipants([]);
+      await repo.update("city_events", eventId, { status: "cancelled" });
+      const attendees = await svc.allRows("event_attendees", [
+        { field: "event_id", value: eventId },
+        { field: "status", value: "going" },
+      ]);
+      for (const att of attendees) {
+        if (att.user_id === this.actor.id) continue;
+        await svc.notify(att.user_id, "event_cancelled", eventId, eventId);
+      }
+    });
+  }
+  async events(filters?: {
+    q?: string;
+    category?: string;
+    date?: EventDateFilter;
+    tab?: "upcoming" | "mine";
+    page?: number;
+  }): Promise<{ items: EventSummary[]; more: boolean; total: number }> {
+    if (!this.repo.supportsEvents) throw new AccessError();
+    const [resident, hidden] = await Promise.all([
+      this.resident(),
+      this.hiddenAuthors(),
+    ]);
+    const needle = (filters?.q ?? "").trim().normalize("NFC");
+    if (needle.length > 80) throw new AccessError("Invalid input");
+    const lowerNeedle = needle.toLocaleLowerCase();
+    const category = filters?.category?.trim() || "all";
+    if (category !== "all" && !isEventCategory(category))
+      throw new AccessError("Invalid input");
+    const dateFilter: EventDateFilter = filters?.date ?? "all";
+    if (!isEventDateFilter(dateFilter)) throw new AccessError("Invalid input");
+    const tab = filters?.tab ?? "upcoming";
+    const page = filters?.page ?? 1;
+    const now = Date.now();
+    const range = eventDateRange(dateFilter, now);
+
+    let candidates: CityEvent[];
+    if (tab === "mine") {
+      const [organized, memberships] = await Promise.all([
+        this.allRows("city_events", [
+          { field: "organizer_id", value: this.actor.id },
+          { field: "status", value: ["scheduled", "cancelled", "hidden"] },
+        ]),
+        this.allRows("event_attendees", [
+          { field: "user_id", value: this.actor.id },
+        ]),
+      ]);
+      const joinedEventIds = memberships
+        .filter((m) => m.status === "going")
+        .map((m) => m.event_id);
+      const joinedEvents = joinedEventIds.length
+        ? await this.rowsByIds("city_events", "id", joinedEventIds)
+        : [];
+      const byId = new Map<string, CityEvent>();
+      for (const ev of [...organized, ...joinedEvents]) {
+        if (ev.city_id !== resident.city_id) continue;
+        if (ev.status === "hidden" && ev.organizer_id !== this.actor.id)
+          continue;
+        if (ev.organizer_id !== this.actor.id && hidden.has(ev.organizer_id))
+          continue;
+        const endsMs = Date.parse(ev.ends_at);
+        if (!Number.isFinite(endsMs)) continue;
+        if (ev.status === "cancelled") {
+          if (endsMs <= now - CANCELLED_MINE_RETENTION_MS) continue;
+        } else if (endsMs <= now) {
+          continue;
+        }
+        byId.set(ev.id, ev);
+      }
+      candidates = [...byId.values()];
+    } else {
+      const scheduled = await this.allRows("city_events", [
+        { field: "city_id", value: resident.city_id },
+        { field: "status", value: "scheduled" },
+      ]);
+      candidates = scheduled.filter((ev) => {
+        const endsMs = Date.parse(ev.ends_at);
+        return (
+          Number.isFinite(endsMs) &&
+          endsMs > now &&
+          !hidden.has(ev.organizer_id)
+        );
+      });
+    }
+
+    const filtered = candidates
+      .filter((ev) => {
+        if (category !== "all" && ev.category !== category) return false;
+        if (range) {
+          const startsMs = Date.parse(ev.starts_at);
+          const endsMs = Date.parse(ev.ends_at);
+          if (!(startsMs <= range.endMs && endsMs >= range.startMs))
+            return false;
+        }
+        if (lowerNeedle) {
+          const haystack = [ev.title, ev.description, ev.location, ev.venue]
+            .join("\n")
+            .normalize("NFC")
+            .toLocaleLowerCase();
+          if (!haystack.includes(lowerNeedle)) return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          Date.parse(a.starts_at) - Date.parse(b.starts_at) ||
+          a.id.localeCompare(b.id),
+      );
+
+    const total = filtered.length;
+    const offset = pageOffset(page);
+    const pageRows = filtered.slice(offset, offset + 20);
+    const more = total > offset + 20;
+    if (!pageRows.length) return { items: [], more, total };
+
+    const [profiles, attendeeRows] = await Promise.all([
+      this.authors(pageRows.map((ev) => ({ author_id: ev.organizer_id }))),
+      this.rowsByIds(
+        "event_attendees",
+        "event_id",
+        pageRows.map((ev) => ev.id),
+      ),
+    ]);
+    const names = new Map(profiles.map((p) => [p.id, p.display_name]));
+    const countByEvent = new Map<string, number>();
+    const joinedSet = new Set<string>();
+    for (const att of attendeeRows) {
+      if (att.status !== "going") continue;
+      countByEvent.set(
+        att.event_id,
+        (countByEvent.get(att.event_id) ?? 0) + 1,
+      );
+      if (att.user_id === this.actor.id) joinedSet.add(att.event_id);
+    }
+
+    const items: EventSummary[] = pageRows.map((ev) => {
+      const attendeeCount = countByEvent.get(ev.id) ?? 0;
+      const joined = joinedSet.has(ev.id);
+      const isOrganizer = ev.organizer_id === this.actor.id;
+      const capacity = ev.capacity ?? null;
+      const isFull = capacity !== null && attendeeCount >= capacity;
+      const canJoin =
+        ev.status === "scheduled" &&
+        Date.parse(ev.ends_at) > now &&
+        !joined &&
+        !isFull;
+      return {
+        ...ev,
+        capacity,
+        cover_file_id: ev.cover_file_id ?? null,
+        cover_mime: ev.cover_mime ?? null,
+        organizerName: names.get(ev.organizer_id) ?? "",
+        attendeeCount,
+        joined,
+        isOrganizer,
+        isFull,
+        canJoin,
+        coverUrl: ev.cover_file_id ? "/api/events/cover/" + ev.id : null,
+      };
+    });
+    return { items, more, total };
+  }
+  async event(eventId: string): Promise<EventDetail> {
+    if (!this.repo.supportsEvents || !validId(eventId)) throw new AccessError();
+    const resident = await this.resident();
+    const ev = await this.repo.get("city_events", eventId);
+    if (!ev || ev.city_id !== resident.city_id) throw new AccessError();
+    if (
+      ev.status === "hidden" &&
+      ev.organizer_id !== this.actor.id &&
+      !this.isModerator()
+    )
+      throw new AccessError();
+    if (
+      ev.organizer_id !== this.actor.id &&
+      (await this.hiddenAuthors()).has(ev.organizer_id)
+    )
+      throw new AccessError();
+    const [profiles, attendees] = await Promise.all([
+      this.authors([{ author_id: ev.organizer_id }]),
+      this.allRows("event_attendees", [
+        { field: "event_id", value: eventId },
+        { field: "status", value: "going" },
+      ]),
+    ]);
+    const organizerName = profiles[0]?.display_name ?? "";
+    const attendeeCount = attendees.length;
+    const joined = attendees.some((att) => att.user_id === this.actor.id);
+    const isOrganizer = ev.organizer_id === this.actor.id;
+    const capacity = ev.capacity ?? null;
+    const isFull = capacity !== null && attendeeCount >= capacity;
+    const canJoin =
+      ev.status === "scheduled" &&
+      Date.parse(ev.ends_at) > Date.now() &&
+      !joined &&
+      !isFull;
+    return {
+      ...ev,
+      capacity,
+      cover_file_id: ev.cover_file_id ?? null,
+      cover_mime: ev.cover_mime ?? null,
+      organizerName,
+      attendeeCount,
+      joined,
+      isOrganizer,
+      isFull,
+      canJoin,
+      coverUrl: ev.cover_file_id ? "/api/events/cover/" + ev.id : null,
+      organizer: { id: ev.organizer_id, display_name: organizerName },
+    };
+  }
+  async joinEvent(eventId: string): Promise<void> {
+    if (!this.repo.supportsEvents || !validId(eventId)) throw new AccessError();
+    await this.messageTransaction(async (svc, repo) => {
+      const resident = await svc.resident();
+      const ev = await repo.get("city_events", eventId);
+      if (
+        !ev ||
+        ev.city_id !== resident.city_id ||
+        ev.status !== "scheduled" ||
+        Date.parse(ev.ends_at) <= Date.now()
+      )
+        throw new AccessError();
+      await svc.fenceParticipants([ev.organizer_id]);
+      if ((await svc.hiddenAuthors()).has(ev.organizer_id))
+        throw new AccessError();
+      const attId = membershipId(this.actor.id, eventId);
+      const existing = await repo.get("event_attendees", attId);
+      if (existing) {
+        owner(this.actor.id, existing.user_id);
+        if (existing.event_id !== eventId) throw new AccessError();
+        return;
+      }
+      if (ev.capacity !== null && ev.capacity !== undefined) {
+        const attendees = await svc.allRows("event_attendees", [
+          { field: "event_id", value: eventId },
+          { field: "status", value: "going" },
+        ]);
+        if (attendees.length >= ev.capacity)
+          throw new AccessError("Event capacity reached");
+      }
+      await repo.create("event_attendees", attId, {
+        event_id: eventId,
+        user_id: this.actor.id,
+        status: "going",
+      });
+    });
+  }
+  async leaveEvent(eventId: string): Promise<void> {
+    if (!this.repo.supportsEvents || !validId(eventId)) throw new AccessError();
+    await this.messageTransaction(async (_svc, repo) => {
+      const attId = membershipId(this.actor.id, eventId);
+      const att = await repo.get("event_attendees", attId);
+      if (!att) return;
+      owner(this.actor.id, att.user_id);
+      await repo.delete("event_attendees", attId);
+    });
+  }
+  async eventCover(eventId: string): Promise<{ fileId: string; mime: string }> {
+    const ev = await this.event(eventId);
+    if (!ev.cover_file_id || !ev.cover_mime) throw new AccessError();
+    return { fileId: ev.cover_file_id, mime: ev.cover_mime };
   }
 }
